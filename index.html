@@ -1,0 +1,473 @@
+<!doctype html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <title>AutoCaption</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+
+<body>
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Settings</h2>
+        <button id="close-modal-btn" class="close-btn" aria-label="Close">
+          &times;
+        </button>
+      </div>
+      <div class="modal-body">
+        <h3>Storage Management</h3>
+        <p>Manage downloaded AI models to free up disk space.</p>
+
+        <!-- Downloaded Models List -->
+        <div id="models-list-container" class="models-list-container">
+          <div class="models-list-header">
+            <span class="models-title">Downloaded Models</span>
+            <span id="models-total-size" class="models-total-size"></span>
+          </div>
+          <div id="models-list" class="models-list">
+            <div class="models-loading">Loading...</div>
+          </div>
+        </div>
+
+        <div class="control-group" style="margin-top: 10px">
+          <button id="delete-models-btn" class="danger-btn" style="width: 100%"
+            title="Removes all downloaded Whisper models to free up disk space">
+            Delete All Models
+          </button>
+        </div>
+
+        <div id="uninstall-status" class="status-message hidden"></div>
+
+        <h3 style="margin-top: 18px">Diagnostics</h3>
+        <p>Check local setup, models, GPU, and Premiere bridge files.</p>
+
+        <div class="control-group" style="margin-top: 10px">
+          <button id="run-diagnostics-btn" class="secondary-btn" style="width: 100%"
+            title="Checks AutoCaption local setup and reports common issues">
+            Check Setup
+          </button>
+        </div>
+
+        <div id="diagnostics-summary" class="diagnostics-summary hidden"></div>
+        <div id="diagnostics-list" class="diagnostics-list hidden"></div>
+
+        <h3 style="margin-top: 18px">Advanced</h3>
+
+        <!-- Processing Device Setting -->
+        <div class="toggle-group device-toggle-group">
+          <label class="toggle-label">
+            <input type="checkbox" id="manual-device-toggle" />
+            <span class="toggle-slider"></span>
+            <span class="toggle-text">
+              <strong>Manual Device Selection</strong>
+              <small>Override automatic device detection</small>
+            </span>
+          </label>
+          <div class="device-selector disabled" id="device-selector">
+            <button type="button" class="device-btn selected" data-value="gpu">
+              GPU (CUDA)
+            </button>
+            <button type="button" class="device-btn" data-value="cpu">
+              CPU
+            </button>
+          </div>
+          <div id="device-auto-label" class="device-auto-label hidden">
+            Auto (Best Available)
+          </div>
+          <input type="hidden" id="device-select" value="auto" />
+        </div>
+
+        <div class="toggle-group" style="margin-top: 10px">
+          <label class="toggle-label">
+            <input type="checkbox" id="verbose-logging-toggle" />
+            <span class="toggle-slider"></span>
+            <span class="toggle-text">
+              <strong>Verbose Logging</strong>
+              <small>Show detailed technical logs for debugging</small>
+            </span>
+          </label>
+        </div>
+
+        <div style="
+              margin-top: 12px;
+              margin-bottom: 6px;
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+            ">
+          <h3 style="margin: 0">System Logs</h3>
+          <button id="clear-log-btn" class="secondary-btn small-btn" style="padding: 2px 8px; height: 24px">
+            Clear
+          </button>
+        </div>
+        <div id="log-container" class="log-container"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Confirmation Dialog -->
+  <div id="confirm-dialog" class="modal hidden">
+    <div class="modal-content" style="max-width: 330px">
+      <div class="modal-header">
+        <h2 id="confirm-title">Confirm Action</h2>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message">Are you sure?</p>
+        <div class="confirm-buttons">
+          <button id="confirm-cancel-btn" class="secondary-btn">
+            Cancel
+          </button>
+          <button id="confirm-ok-btn" class="danger-btn">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab Navigation (moved to be part of header wrapper) -->
+  <div class="header-wrapper">
+    <div class="header">
+      <div class="header-left">
+        <h1>AutoCaption</h1>
+        <span>by <b>MTIANMS</b></span>
+      </div>
+      <div class="header-right">
+        <div class="status-wrapper" title="Plugin Status">
+          <span id="server-indicator" class="indicator loading"></span>
+          <span id="server-status-text" class="status-text">Starting...</span>
+        </div>
+        <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">
+          <img src="assets/settings.svg" alt="Settings" class="settings-icon" />
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- Transcribe -->
+    <div id="transcribe-tab" class="tab-content active">
+      <div class="control-group">
+        <label>Model Size</label>
+        <div class="custom-dropdown" id="model-dropdown">
+          <div class="dropdown-selected" id="model-selected">
+            <div class="selected-info">
+              <span class="selected-name">Base</span>
+              <span class="selected-size">(142 MB)</span>
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" class="dropdown-arrow">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+          <div class="dropdown-options" id="model-options">
+            <div class="dropdown-option" data-value="tiny" data-size="75">
+              <div class="option-content">
+                <div class="option-header">
+                  <span class="option-name">Tiny</span>
+                  <span class="option-size">(75 MB)</span>
+                </div>
+                <div class="option-desc">
+                  Very fast, but accuracy is limited.
+                </div>
+              </div>
+            </div>
+            <div class="dropdown-option" data-value="base" data-size="142">
+              <div class="option-content">
+                <div class="option-header">
+                  <span class="option-name">Base</span>
+                  <span class="option-size">(142 MB)</span>
+                </div>
+                <div class="option-desc">
+                  Good balance between speed and accuracy.
+                </div>
+              </div>
+            </div>
+            <div class="dropdown-option" data-value="small" data-size="466">
+              <div class="option-content">
+                <div class="option-header">
+                  <span class="option-name">Small</span>
+                  <span class="option-size">(466 MB)</span>
+                </div>
+                <div class="option-desc">
+                  More accurate, with decent speed.
+                </div>
+              </div>
+            </div>
+            <div class="dropdown-option" data-value="medium" data-size="1500">
+              <div class="option-content">
+                <div class="option-header">
+                  <span class="option-name">Medium</span>
+                  <span class="option-size">(1.5 GB)</span>
+                </div>
+                <div class="option-desc">Very accurate, but runs slower.</div>
+              </div>
+            </div>
+            <div class="dropdown-option" data-value="large" data-size="3000">
+              <div class="option-content">
+                <div class="option-header">
+                  <span class="option-name">Large</span>
+                  <span class="option-size">(3 GB)</span>
+                </div>
+                <div class="option-desc">
+                  Most accurate option, takes the longest time.
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <input type="hidden" id="model-select" value="base" />
+      </div>
+
+      <div class="control-group">
+        <label>Language</label>
+        <div class="custom-dropdown simple" id="language-dropdown">
+          <div class="dropdown-selected" id="language-selected">
+            <span class="selected-name">Auto Detect</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" class="dropdown-arrow">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+          <div class="dropdown-options" id="language-options">
+            <div class="dropdown-search">
+              <input type="text" id="language-search" placeholder="Search language..." autocomplete="off" />
+            </div>
+            <div class="dropdown-option selected" data-value="auto">
+              Auto Detect
+            </div>
+            <div class="dropdown-option" data-value="en">English</div>
+            <div class="dropdown-option" data-value="id">
+              Indonesian (Bahasa Indonesia)
+            </div>
+            <div class="dropdown-option" data-value="jw">
+              Javanese (Basa Jawa)
+            </div>
+            <div class="dropdown-option" data-value="su">
+              Sundanese (Basa Sunda)
+            </div>
+            <div class="dropdown-option" data-value="af">Afrikaans</div>
+            <div class="dropdown-option" data-value="sq">
+              Albanian (Shqip)
+            </div>
+            <div class="dropdown-option" data-value="am">Amharic (አማርኛ)</div>
+            <div class="dropdown-option" data-value="ar">
+              Arabic (العربية)
+            </div>
+            <div class="dropdown-option" data-value="hy">
+              Armenian (Հայերեն)
+            </div>
+            <div class="dropdown-option" data-value="az">
+              Azerbaijani (Azərbaycan)
+            </div>
+            <div class="dropdown-option" data-value="eu">
+              Basque (Euskara)
+            </div>
+            <div class="dropdown-option" data-value="bn">Bengali (বাংলা)</div>
+            <div class="dropdown-option" data-value="bs">
+              Bosnian (Bosanski)
+            </div>
+            <div class="dropdown-option" data-value="bg">
+              Bulgarian (Български)
+            </div>
+            <div class="dropdown-option" data-value="ca">
+              Catalan (Català)
+            </div>
+            <div class="dropdown-option" data-value="zh">Chinese (中文)</div>
+            <div class="dropdown-option" data-value="hr">
+              Croatian (Hrvatski)
+            </div>
+            <div class="dropdown-option" data-value="cs">Czech (Čeština)</div>
+            <div class="dropdown-option" data-value="da">Danish (Dansk)</div>
+            <div class="dropdown-option" data-value="nl">
+              Dutch (Nederlands)
+            </div>
+            <div class="dropdown-option" data-value="et">
+              Estonian (Eesti)
+            </div>
+            <div class="dropdown-option" data-value="fi">Finnish (Suomi)</div>
+            <div class="dropdown-option" data-value="fr">
+              French (Français)
+            </div>
+            <div class="dropdown-option" data-value="gl">
+              Galician (Galego)
+            </div>
+            <div class="dropdown-option" data-value="ka">
+              Georgian (ქართული)
+            </div>
+            <div class="dropdown-option" data-value="de">
+              German (Deutsch)
+            </div>
+            <div class="dropdown-option" data-value="el">
+              Greek (Ελληνικά)
+            </div>
+            <div class="dropdown-option" data-value="gu">
+              Gujarati (ગુજરાતી)
+            </div>
+            <div class="dropdown-option" data-value="he">Hebrew (עברית)</div>
+            <div class="dropdown-option" data-value="hi">Hindi (हिन्दी)</div>
+            <div class="dropdown-option" data-value="hu">
+              Hungarian (Magyar)
+            </div>
+            <div class="dropdown-option" data-value="is">
+              Icelandic (Íslenska)
+            </div>
+            <div class="dropdown-option" data-value="it">
+              Italian (Italiano)
+            </div>
+            <div class="dropdown-option" data-value="ja">
+              Japanese (日本語)
+            </div>
+            <div class="dropdown-option" data-value="kn">Kannada (ಕನ್ನಡ)</div>
+            <div class="dropdown-option" data-value="kk">
+              Kazakh (Қазақша)
+            </div>
+            <div class="dropdown-option" data-value="km">Khmer (ខ្មែរ)</div>
+            <div class="dropdown-option" data-value="ko">Korean (한국어)</div>
+            <div class="dropdown-option" data-value="lo">Lao (ລາວ)</div>
+            <div class="dropdown-option" data-value="lv">
+              Latvian (Latviešu)
+            </div>
+            <div class="dropdown-option" data-value="lt">
+              Lithuanian (Lietuvių)
+            </div>
+            <div class="dropdown-option" data-value="mk">
+              Macedonian (Македонски)
+            </div>
+            <div class="dropdown-option" data-value="ms">
+              Malay (Bahasa Melayu)
+            </div>
+            <div class="dropdown-option" data-value="ml">
+              Malayalam (മലയാളം)
+            </div>
+            <div class="dropdown-option" data-value="mt">Maltese (Malti)</div>
+            <div class="dropdown-option" data-value="mi">
+              Maori (Te Reo Māori)
+            </div>
+            <div class="dropdown-option" data-value="mr">Marathi (मराठी)</div>
+            <div class="dropdown-option" data-value="mn">
+              Mongolian (Монгол)
+            </div>
+            <div class="dropdown-option" data-value="my">Myanmar (ဗမာစာ)</div>
+            <div class="dropdown-option" data-value="ne">Nepali (नेपाली)</div>
+            <div class="dropdown-option" data-value="no">
+              Norwegian (Norsk)
+            </div>
+            <div class="dropdown-option" data-value="fa">Persian (فارسی)</div>
+            <div class="dropdown-option" data-value="pl">Polish (Polski)</div>
+            <div class="dropdown-option" data-value="pt">
+              Portuguese (Português)
+            </div>
+            <div class="dropdown-option" data-value="pa">
+              Punjabi (ਪੰਜਾਬੀ)
+            </div>
+            <div class="dropdown-option" data-value="ro">
+              Romanian (Română)
+            </div>
+            <div class="dropdown-option" data-value="ru">
+              Russian (Русский)
+            </div>
+            <div class="dropdown-option" data-value="sr">
+              Serbian (Српски)
+            </div>
+            <div class="dropdown-option" data-value="si">Sinhala (සිංහල)</div>
+            <div class="dropdown-option" data-value="sk">
+              Slovak (Slovenčina)
+            </div>
+            <div class="dropdown-option" data-value="sl">
+              Slovenian (Slovenščina)
+            </div>
+            <div class="dropdown-option" data-value="es">
+              Spanish (Español)
+            </div>
+            <div class="dropdown-option" data-value="sw">
+              Swahili (Kiswahili)
+            </div>
+            <div class="dropdown-option" data-value="sv">
+              Swedish (Svenska)
+            </div>
+            <div class="dropdown-option" data-value="tl">Tagalog</div>
+            <div class="dropdown-option" data-value="ta">Tamil (தமிழ்)</div>
+            <div class="dropdown-option" data-value="te">Telugu (తెలుగు)</div>
+            <div class="dropdown-option" data-value="th">Thai (ไทย)</div>
+            <div class="dropdown-option" data-value="tr">
+              Turkish (Türkçe)
+            </div>
+            <div class="dropdown-option" data-value="uk">
+              Ukrainian (Українська)
+            </div>
+            <div class="dropdown-option" data-value="ur">Urdu (اردو)</div>
+            <div class="dropdown-option" data-value="uz">
+              Uzbek (Oʻzbekcha)
+            </div>
+            <div class="dropdown-option" data-value="vi">
+              Vietnamese (Tiếng Việt)
+            </div>
+            <div class="dropdown-option" data-value="cy">Welsh (Cymraeg)</div>
+          </div>
+        </div>
+        <input type="hidden" id="language-select" value="auto" />
+      </div>
+
+      <div class="control-group formatter-panel">
+        <div class="formatter-panel-header">
+          <div>
+            <span class="formatter-kicker">Format Deck</span>
+            <h3>Subtitle Format</h3>
+          </div>
+          <span id="max-words-value" class="slider-value">Auto</span>
+        </div>
+
+        <div class="formatter-slider-row">
+          <label for="max-words-slider" class="mini-label">Words/line</label>
+          <input type="range" id="max-words-slider" class="slider-input" min="0" max="20" value="0" />
+        </div>
+
+        <div class="formatter-mini-grid">
+          <label class="mini-check">
+            <input type="checkbox" id="formatter-remove-periods-toggle" checked />
+            <span>No dots</span>
+          </label>
+          <label class="mini-check">
+            <input type="checkbox" id="formatter-remove-commas-toggle" checked />
+            <span>No ending commas</span>
+          </label>
+          <label class="mini-check">
+            <input type="checkbox" id="formatter-trim-whitespace-toggle" checked />
+            <span>Trim spaces</span>
+          </label>
+          <label class="mini-check">
+            <input type="checkbox" id="formatter-capitalize-toggle" />
+            <span>Capitalize</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="toggle-group" style="margin-top: 10px">
+        <label class="toggle-label">
+          <input type="checkbox" id="save-srt-toggle" checked />
+          <span class="toggle-slider"></span>
+          <span class="toggle-text">
+            <strong>Save SRT</strong>
+          </span>
+        </label>
+      </div>
+
+      <!-- Transcribe Button / Progress -->
+      <div class="transcribe-button-container">
+        <button id="transcribe-btn" class="transcribe-btn" disabled>
+          <span class="btn-text">Transcribe Sequence</span>
+        </button>
+        <button id="cancel-btn" class="cancel-btn hidden">Cancel</button>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="js/CSInterface.js"></script>
+
+  <script src="js/main.js"></script>
+</body>
+
+</html>
