@@ -19,7 +19,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-powershell -Command "Expand-Archive -Force runtime.zip ."
+powershell -Command "Expand-Archive -Force runtime.zip bin"
 
 del runtime.zip
 
