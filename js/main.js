@@ -13,6 +13,21 @@
   // Load the Direct API module
   let DirectAPI = null;
   let apiReady = false;
+  let normalizeFormatterOptions = (options = {}) => ({
+    removePeriods: options.removePeriods !== false,
+    removeTrailingCommas: options.removeTrailingCommas !== false,
+    trimWhitespace: options.trimWhitespace !== false,
+    capitalizeSentences: options.capitalizeSentences === true,
+  });
+
+  try {
+    const utils = require("../lib/utils");
+    if (utils && typeof utils.normalizeFormatterOptions === "function") {
+      normalizeFormatterOptions = utils.normalizeFormatterOptions;
+    }
+  } catch (e) {
+    console.debug("[AutoCaption] Formatter utility unavailable; using fallback");
+  }
 
   // Improved path detection and loading
   try {
@@ -151,6 +166,7 @@
       capitalizeSentences: false,
     },
     gpuAvailable: false,
+    gpuStatusKnown: false,
     gpuLogged: false,
     settingsLoaded: false,
     isExporting: false,
@@ -322,12 +338,7 @@
   }
 
   function sanitizeFormatterOptions(options = {}) {
-    return {
-      removePeriods: options.removePeriods !== false,
-      removeTrailingCommas: options.removeTrailingCommas !== false,
-      trimWhitespace: options.trimWhitespace !== false,
-      capitalizeSentences: options.capitalizeSentences === true,
-    };
+    return normalizeFormatterOptions(options);
   }
 
   function clampNumber(value, min, max, fallback) {
@@ -428,16 +439,35 @@
     )
       return;
 
-    // Toggle dropdown on click
-    elements.modelSelected.addEventListener("click", () => {
+    elements.modelSelected.setAttribute("role", "button");
+    elements.modelSelected.setAttribute("tabindex", "0");
+    elements.modelSelected.setAttribute("aria-haspopup", "listbox");
+    elements.modelSelected.setAttribute("aria-expanded", "false");
+    elements.modelOptions.setAttribute("role", "listbox");
+
+    const toggleModelDropdown = () => {
       if (elements.modelDropdown.classList.contains("disabled")) return;
       elements.modelDropdown.classList.toggle("open");
+      elements.modelSelected.setAttribute(
+        "aria-expanded",
+        elements.modelDropdown.classList.contains("open") ? "true" : "false",
+      );
+    };
+
+    // Toggle dropdown on click
+    elements.modelSelected.addEventListener("click", toggleModelDropdown);
+    elements.modelSelected.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleModelDropdown();
+      }
     });
 
     // Close dropdown when clicking outside
     document.addEventListener("click", (e) => {
       if (!elements.modelDropdown.contains(e.target)) {
         elements.modelDropdown.classList.remove("open");
+        elements.modelSelected.setAttribute("aria-expanded", "false");
       }
     });
 
@@ -496,28 +526,53 @@
   ) {
     if (!dropdownEl || !selectedEl || !optionsEl) return;
 
-    // Toggle dropdown on click
-    selectedEl.addEventListener("click", (e) => {
+    selectedEl.setAttribute("role", "button");
+    selectedEl.setAttribute("tabindex", "0");
+    selectedEl.setAttribute("aria-haspopup", "listbox");
+    selectedEl.setAttribute("aria-expanded", "false");
+    optionsEl.setAttribute("role", "listbox");
+
+    const toggleDropdown = (e) => {
       // Check both dropdown and selected element for disabled state
       if (
         dropdownEl.classList.contains("disabled") ||
         selectedEl.classList.contains("disabled")
       ) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
+        if (e) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+        }
         return;
       }
       // Close other dropdowns first
       document.querySelectorAll(".custom-dropdown.open").forEach((d) => {
-        if (d !== dropdownEl) d.classList.remove("open");
+        if (d !== dropdownEl) {
+          d.classList.remove("open");
+          const selected = d.querySelector(".dropdown-selected");
+          if (selected) selected.setAttribute("aria-expanded", "false");
+        }
       });
       dropdownEl.classList.toggle("open");
+      selectedEl.setAttribute(
+        "aria-expanded",
+        dropdownEl.classList.contains("open") ? "true" : "false",
+      );
+    };
+
+    // Toggle dropdown on click
+    selectedEl.addEventListener("click", toggleDropdown);
+    selectedEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleDropdown(e);
+      }
     });
 
     // Close dropdown when clicking outside
     document.addEventListener("click", (e) => {
       if (!dropdownEl.contains(e.target)) {
         dropdownEl.classList.remove("open");
+        selectedEl.setAttribute("aria-expanded", "false");
       }
     });
 
@@ -628,43 +683,41 @@
    *
    * @returns {void}
    */
+  function syncDeviceButtonSelection() {
+    if (!elements.deviceSelector) return;
+    const buttons = elements.deviceSelector.querySelectorAll(".device-btn");
+    buttons.forEach((btn) => {
+      btn.classList.toggle("selected", btn.dataset.value === state.selectedDevice);
+    });
+  }
+
   function updateDeviceSelectorState() {
     if (!elements.deviceSelector) return;
 
-    // Ensure GPU button state is correct first
-    updateGpuAvailabilityUI();
-
     if (state.manualDeviceEnabled) {
-      // Enable selector for manual selection
       elements.deviceSelector.classList.remove("disabled");
       elements.deviceSelector.classList.remove("hidden");
       if (elements.deviceAutoLabel)
         elements.deviceAutoLabel.classList.add("hidden");
 
-      // If currently 'auto', switch to default manual selection
-      // If GPU is available, default to GPU. If not, default to CPU.
       if (state.selectedDevice === "auto") {
-        const defaultDevice = state.gpuAvailable ? "gpu" : "cpu";
+        const defaultDevice =
+          !state.gpuStatusKnown || state.gpuAvailable ? "gpu" : "cpu";
         state.selectedDevice = defaultDevice;
         elements.deviceSelect.value = defaultDevice;
-
-        // Update button selection
-        const buttons = elements.deviceSelector.querySelectorAll(".device-btn");
-        buttons.forEach((btn) => {
-          btn.classList.toggle("selected", btn.dataset.value === defaultDevice);
-        });
       }
     } else {
-      // Disable selector and hide it
       elements.deviceSelector.classList.add("disabled");
       elements.deviceSelector.classList.add("hidden");
       if (elements.deviceAutoLabel)
         elements.deviceAutoLabel.classList.remove("hidden");
 
-      // Reset to Auto when disabling manual
       state.selectedDevice = "auto";
       elements.deviceSelect.value = "auto";
     }
+
+    updateGpuAvailabilityUI();
+    syncDeviceButtonSelection();
   }
 
   /**
@@ -677,27 +730,18 @@
     if (!elements.deviceSelector) return;
     const gpuBtn = elements.deviceSelector.querySelector('[data-value="gpu"]');
     if (gpuBtn) {
-      if (!state.gpuAvailable) {
-        gpuBtn.disabled = true;
-        gpuBtn.classList.add("disabled");
-        gpuBtn.title = "No NVIDIA GPU detected";
+      const gpuUnavailable = state.gpuStatusKnown && !state.gpuAvailable;
+      gpuBtn.disabled = gpuUnavailable;
+      gpuBtn.classList.toggle("disabled", gpuUnavailable);
+      gpuBtn.title = gpuUnavailable ? "No NVIDIA GPU detected" : "";
 
-        // If currently selected, switch to CPU
-        if (state.selectedDevice === "gpu" && state.manualDeviceEnabled) {
-          state.selectedDevice = "cpu";
-          elements.deviceSelect.value = "cpu";
-
-          // Update UI selection
-          const buttons =
-            elements.deviceSelector.querySelectorAll(".device-btn");
-          buttons.forEach((btn) =>
-            btn.classList.toggle("selected", btn.dataset.value === "cpu"),
-          );
-        }
-      } else {
-        gpuBtn.disabled = false;
-        gpuBtn.classList.remove("disabled");
-        gpuBtn.title = "";
+      if (
+        gpuUnavailable &&
+        state.selectedDevice === "gpu" &&
+        state.manualDeviceEnabled
+      ) {
+        state.selectedDevice = "cpu";
+        elements.deviceSelect.value = "cpu";
       }
     }
   }
@@ -879,7 +923,8 @@
       // Log GPU status only once and update device selector
       if (statusData && statusData.gpu) {
         state.gpuAvailable = statusData.gpu.available;
-        updateGpuAvailabilityUI();
+        state.gpuStatusKnown = true;
+        updateDeviceSelectorState();
 
         if (!state.gpuLogged) {
           logVerbose(`GPU: ${statusData.gpu.statusText}`);
@@ -1026,8 +1071,11 @@
   }
 
   function getProgressDisplayMessage(message, meta = null) {
-    return message;
-    return etaText ? `${message} · ${etaLabel}` : message;
+    const etaLabel =
+      meta && typeof meta.remainingMs === "number"
+        ? formatEta(meta.remainingMs)
+        : "";
+    return etaLabel ? `${message} · ${etaLabel}` : message;
   }
 
   function updateProgressUI(percent, message, meta = null) {
@@ -1140,6 +1188,10 @@
               exportResult && typeof exportResult === "object"
                 ? exportResult.timelineDurationSeconds
                 : null,
+            timelineInPointSeconds:
+              exportResult && typeof exportResult === "object"
+                ? exportResult.timelineInPointSeconds
+                : 0,
           });
         });
       },
@@ -1199,11 +1251,10 @@
             result === "EvalScript error." ||
             (typeof result === "string" && result.includes("error"))
           ) {
-            // JSX load had issues but we use inline scripts anyway
             logVerbose(
-              "JSX load result unclear, but inline export will still work",
+              "JSX load result unclear; Premiere bridge unavailable",
             );
-            resolve(true);
+            resolve(false);
           } else {
             // Unknown result - assume it might have worked, verify
             csInterface.evalScript(
@@ -1241,15 +1292,18 @@
   }
 
   async function exportSequenceAudio(projectPath, sequenceName) {
-    // First ensure JSX is loaded
     const jsxLoaded = await ensureJSXLoaded();
+    if (!jsxLoaded) {
+      log("Script loading failed", "error");
+      logVerbose("Cannot export audio because jsx/premiere.jsx is not loaded");
+      return null;
+    }
 
     try {
       const csInterface = new CSInterface();
       let assetsDir = "";
       let tempDir = "";
 
-      // Use DirectAPI paths if available
       if (DirectAPI) {
         const paths = DirectAPI.getPaths();
         assetsDir = paths.assetsDir;
@@ -1261,8 +1315,6 @@
 
       const path = require("path");
       const fs = require("fs");
-
-      // Use preset directly from plugin assets folder
       const presetPath = path.join(assetsDir, "AudioWav.epr");
 
       if (!fs.existsSync(presetPath)) {
@@ -1271,13 +1323,11 @@
         return null;
       }
 
-      // Ensure forward slashes for JSX
       const safePresetArg = presetPath.replace(/\\/g, "/");
-
       const outputWav =
         tempDir.replace(/\\/g, "/") +
         "/" +
-        sequenceName.replace(/[^a-zA-Z0-9_\-]/g, "_") +
+        sanitizeFileName(sequenceName) +
         "_audio.wav";
 
       logVerbose("Exporting audio from sequence...");
@@ -1285,142 +1335,15 @@
       logVerbose(`Output: ${outputWav}`);
 
       return new Promise((resolve) => {
-        // Build inline export script as fallback
-        // This exports the sequence using the preset - preset controls audio-only export
-        const inlineExportScript = `
-                    (function() {
-                        var debugSteps = [];
-                        try {
-                            var seq = app.project.activeSequence;
-                            if (!seq) return JSON.stringify({ success: false, message: "No active sequence" });
-
-                            function secondsFromTime(value) {
-                                var TICKS_PER_SECOND = 254016000000;
-                                if (value === undefined || value === null) return null;
-                                if (typeof value === "number") return value > 1000000 ? value / TICKS_PER_SECOND : value;
-                                if (typeof value === "string") {
-                                    var parsed = parseFloat(value);
-                                    if (isNaN(parsed)) return null;
-                                    return parsed > 1000000 ? parsed / TICKS_PER_SECOND : parsed;
-                                }
-                                if (value.seconds !== undefined) {
-                                    var seconds = parseFloat(value.seconds);
-                                    return isNaN(seconds) ? null : seconds;
-                                }
-                                if (value.ticks !== undefined) {
-                                    var ticks = parseFloat(value.ticks);
-                                    return isNaN(ticks) ? null : ticks / 254016000000;
-                                }
-                                return null;
-                            }
-
-                            function getSequenceDurationSeconds(seq) {
-                                var inSeconds = null;
-                                var outSeconds = null;
-                                try {
-                                    if (typeof seq.getInPoint === "function") inSeconds = secondsFromTime(seq.getInPoint());
-                                    if (typeof seq.getOutPoint === "function") outSeconds = secondsFromTime(seq.getOutPoint());
-                                } catch (rangeErr) {
-                                    debugSteps.push("Range read error: " + rangeErr.toString());
-                                }
-
-                                if (outSeconds !== null && outSeconds > 0) {
-                                    if (inSeconds !== null && outSeconds > inSeconds) return outSeconds - inSeconds;
-                                    return outSeconds;
-                                }
-
-                                var endSeconds = secondsFromTime(seq.end);
-                                if (endSeconds !== null && endSeconds > 0) return endSeconds;
-
-                                var durationSeconds = secondsFromTime(seq.duration);
-                                if (durationSeconds !== null && durationSeconds > 0) return durationSeconds;
-
-                                return null;
-                            }
-
-                            var timelineDurationSeconds = getSequenceDurationSeconds(seq);
-                            
-                            var outFile = new File(${toJsxString(outputWav)});
-                            var outFsName = outFile.fsName;
-                            
-                            var presetFile = new File(${toJsxString(safePresetArg)});
-                            if (!presetFile.exists) {
-                                return JSON.stringify({ success: false, message: "Preset not found: " + presetFile.fsName });
-                            }
-                            var presetFsName = presetFile.fsName;
-                            
-                            if (!outFile.parent.exists) outFile.parent.create();
-                            if (outFile.exists) outFile.remove();
-                            
-                            debugSteps.push("Out: " + outFsName);
-                            debugSteps.push("Preset: " + presetFsName);
-                            
-                            // Try Direct Export first
-                            if (typeof seq.exportAsMediaDirect === 'function') {
-                                debugSteps.push("Using exportAsMediaDirect");
-                                var range = 1; // ENCODE_IN_TO_OUT
-                                if (app.encoder && app.encoder.ENCODE_IN_TO_OUT !== undefined) {
-                                    range = app.encoder.ENCODE_IN_TO_OUT;
-                                }
-                                
-                                try {
-                                    seq.exportAsMediaDirect(outFsName, presetFsName, range);
-                                } catch (directErr) {
-                                    debugSteps.push("Direct export exception: " + directErr.toString());
-                                }
-                                
-                                // Wait for file
-                                for (var w = 0; w < 30; w++) {
-                                    if (outFile.exists) {
-                                        $.sleep(500);
-                                        return JSON.stringify({ success: true, message: "Export OK", debug: debugSteps, timelineDurationSeconds: timelineDurationSeconds });
-                                    }
-                                    $.sleep(500);
-                                }
-                            } else {
-                                debugSteps.push("exportAsMediaDirect not available");
-                            }
-                            
-                            // Fallback: AME
-                            if (!outFile.exists && app.encoder) {
-                                debugSteps.push("Trying AME fallback");
-                                try {
-                                    app.encoder.launchEncoder();
-                                    var jobID = app.encoder.encodeSequence(seq, outFsName, presetFsName, 0, 1);
-                                    if (jobID) {
-                                        app.encoder.startBatch();
-                                        for (var k = 0; k < 60; k++) {
-                                            if (outFile.exists) {
-                                                $.sleep(1000);
-                                                return JSON.stringify({ success: true, message: "AME Export OK", debug: debugSteps, timelineDurationSeconds: timelineDurationSeconds });
-                                            }
-                                            $.sleep(1000);
-                                        }
-                                    }
-                                } catch (ameErr) {
-                                    debugSteps.push("AME error: " + ameErr.toString());
-                                }
-                            }
-                            
-                            return JSON.stringify({ success: false, message: "Export failed", debug: debugSteps });
-                            
-                        } catch (e) {
-                            return JSON.stringify({ success: false, message: "Exception: " + e.toString(), debug: debugSteps });
-                        }
-                    })()
-                `;
-
-        // Try $._PPP_ first if JSX loaded, otherwise use inline script
-        const script = jsxLoaded
-          ? `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceName)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}) : ${inlineExportScript}`
-          : inlineExportScript;
+        const script =
+          `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? ` +
+          `$._PPP_.exportSequenceAudio(${toJsxString(sequenceName)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}) : ` +
+          `JSON.stringify({ success: false, message: "Premiere bridge not loaded" })`;
 
         csInterface.evalScript(script, (result) => {
           try {
-            // Check for EvalScript error
             if (result === "EvalScript error." || result === "undefined") {
-              logVerbose("Primary script returned error, checking file...");
-
+              logVerbose("Export script returned error, checking file...");
               waitForFileReady(outputWav, fs, 1500).then((stats) => {
                 if (stats) {
                   logVerbose(
@@ -1429,15 +1352,12 @@
                   resolve({
                     audioPath: outputWav,
                     timelineDurationSeconds: null,
+                    timelineInPointSeconds: 0,
                   });
                   return;
                 }
-
-                // File doesn't exist, try inline fallback
-                logVerbose("File not found, trying inline fallback...");
-                csInterface.evalScript(inlineExportScript, (fallbackResult) => {
-                  handleExportResult(fallbackResult, outputWav, fs, resolve);
-                });
+                log("Audio export failed", "error");
+                resolve(null);
               });
               return;
             }
@@ -1446,13 +1366,13 @@
           } catch (e) {
             logVerbose(`Export parse error: ${e.message}`);
             logVerbose(`Raw result: ${result}`);
-            // Still check if file exists
             waitForFileReady(outputWav, fs, 1000).then((stats) => {
               if (stats) {
                 logVerbose("File exists despite error");
                 resolve({
                   audioPath: outputWav,
                   timelineDurationSeconds: null,
+                  timelineInPointSeconds: 0,
                 });
                 return;
               }
@@ -1525,14 +1445,24 @@
         data && Number.isFinite(Number(data.timelineDurationSeconds))
           ? Number(data.timelineDurationSeconds)
           : null;
+      const timelineInPointSeconds =
+        data && Number.isFinite(Number(data.timelineInPointSeconds))
+          ? Number(data.timelineInPointSeconds)
+          : 0;
       if (timelineDurationSeconds) {
         logVerbose(
           `Timeline duration: ${timelineDurationSeconds.toFixed(3)}s`,
         );
       }
+      if (timelineInPointSeconds > 0) {
+        logVerbose(
+          `Timeline in point: ${timelineInPointSeconds.toFixed(3)}s`,
+        );
+      }
       resolve({
         audioPath: outputWav,
         timelineDurationSeconds,
+        timelineInPointSeconds,
       });
       return true;
     };
@@ -1655,7 +1585,7 @@
         (message) => logVerbose(message),
       );
 
-      await handleTranscriptionComplete(result);
+      await handleTranscriptionComplete(result, exportMeta);
     } catch (error) {
       // Don't log error if cancelled
       if (!error.message.toLowerCase().includes("cancelled")) {
@@ -1677,7 +1607,7 @@
     }
   }
 
-  async function handleTranscriptionComplete(result) {
+  async function handleTranscriptionComplete(result, exportMeta = {}) {
     updateModelDropdownIcons(null, "", true); // Update icons to show downloaded status
     log(
       `Done! Created ${result.subtitleCount} subtitles`,
@@ -1689,6 +1619,7 @@
     const importResult = await importSrtToTimeline(
       result.srtPath,
       state.saveSrtEnabled,
+      exportMeta.timelineInPointSeconds || 0,
     );
 
     if (!state.saveSrtEnabled) {
@@ -1745,154 +1676,59 @@
   // SRT Import to Timeline
   // ========================================================================
 
-  function importSrtToTimeline(srtPath, saveSrtEnabled) {
+  function importSrtToTimeline(srtPath, saveSrtEnabled, startTimeSeconds = 0) {
     const csInterface = new CSInterface();
     const escapedPath = srtPath.replace(/\\/g, "/");
     const keepInBin = !!saveSrtEnabled;
-
-    const script = `
-            (function() {
-                var debugLog = [];
-                try {
-                    var seq = app.project.activeSequence;
-                    if (!seq) return 'ERROR:No active sequence';
-                    
-                    var srtFile = new File(${toJsxString(escapedPath)});
-                    if (!srtFile.exists) return 'ERROR:SRT file not found at ' + srtFile.fsName;
-                    
-                    // Step 1: Import SRT to Project Panel first
-                    var rootItem = app.project.rootItem;
-                    var keepInBin = ${keepInBin ? "true" : "false"};
-                    var importTarget = rootItem;
-
-                    if (keepInBin) {
-                        var autoCaptionBin = null;
-                        
-                        // Find/Create Bin
-                        for (var i = 0; i < rootItem.children.numItems; i++) {
-                            var child = rootItem.children[i];
-                            if (child.name === 'AutoCaption' && child.type === 2) {
-                                autoCaptionBin = child;
-                                break;
-                            }
-                        }
-                        if (!autoCaptionBin) autoCaptionBin = rootItem.createBin('AutoCaption');
-                        importTarget = autoCaptionBin;
-                    }
-
-                    function cleanupImportedProjectItem(projectItem) {
-                        if (keepInBin || !projectItem) return 'kept';
-
-                        try {
-                            function removeViaTempBin() {
-                                if (typeof projectItem.moveBin === 'function' && typeof rootItem.createBin === 'function') {
-                                    var deleteBinName = 'AutoCaption Temp Delete ' + new Date().getTime();
-                                    var deleteBin = rootItem.createBin(deleteBinName);
-                                    if (deleteBin && typeof deleteBin.deleteBin === 'function') {
-                                        projectItem.moveBin(deleteBin);
-                                        return deleteBin.deleteBin() ? 'removed_via_temp_bin' : 'temp_bin_delete_returned_false';
-                                    }
-                                }
-                                return 'remove_not_supported';
-                            }
-
-                            if (typeof projectItem.remove === 'function') {
-                                if (projectItem.remove()) return 'removed';
-                            }
-
-                            return removeViaTempBin();
-                        } catch (cleanupErr) {
-                            return 'remove_failed: ' + cleanupErr.toString();
-                        }
-                    }
-                    
-                    // Import file
-                    var importResult = app.project.importFiles([srtFile.fsName], true, importTarget, false);
-                    if (!importResult) return 'ERROR:importFiles returned false. Debug: ' + debugLog.join('; ');
-                    
-                    // Step 2: Find the imported ProjectItem
-                    var importedItem = null;
-                    var searchName = decodeURI(srtFile.name); // Decode URI to handle spaces (%20)
-                    var searchNameNoExt = searchName.replace('.srt', ''); 
-                    
-                    for (var i = 0; i < importTarget.children.numItems; i++) {
-                        var item = importTarget.children[i];
-                        // Match with or without extension
-                        if (item.name === searchName || item.name === searchNameNoExt) {
-                            importedItem = item;
-                            break;
-                        }
-                    }
-
-                    if (!importedItem) {
-                         // List items in bin for debugging
-                        var binItems = [];
-                        for (var i = 0; i < importTarget.children.numItems; i++) {
-                            binItems.push(importTarget.children[i].name);
-                        }
-                        return 'ERROR:Imported item not found. Items in target: [' + binItems.join(', ') + ']. Looking for: ' + searchName;
-                    }
-
-                    // Step 3: Create Caption Track using the ProjectItem
-                    if (typeof seq.createCaptionTrack === 'function') {
-                        try {
-                            // Format: projectItem, time, format
-                            // Using "Subtitle" format (default) or trying others if needed
-                            // Note: Documentation says format is optional, default is Subtitle
-                            
-                            var result = seq.createCaptionTrack(importedItem, 0);
-                            if (result) {
-                                $.sleep(500);
-                                var cleanupResult = cleanupImportedProjectItem(importedItem);
-                                return 'SUCCESS_TRACK:' + cleanupResult;
-                            }
-                            
-                            // If false, maybe try specific format?
-                            // Sequence.CAPTION_FORMAT_SUBTITLE is likely a constant, but we can try passing nothing first
-                            
-                            debugLog.push("createCaptionTrack returned false");
-                            
-                        } catch(e) {
-                            debugLog.push("createCaptionTrack failed: " + e.toString());
-                        }
-                    } else {
-                        debugLog.push("createCaptionTrack not supported");
-                    }
-                    
-                    // Fallback: If we got here, we have the item but createCaptionTrack failed/unsupported.
-                    // We return SUCCESS_BIN so user knows it's in the bin.
-                    return 'SUCCESS_BIN'; 
-                    
-                } catch(e) {
-                    return 'ERROR:Exception: ' + e.toString() + '. Debug: ' + debugLog.join('; ');
-                }
-            })()
-        `;
+    const safeStartTime = Number.isFinite(Number(startTimeSeconds))
+      ? Math.max(0, Number(startTimeSeconds))
+      : 0;
 
     return new Promise((resolve) => {
+      const script =
+        `(typeof $._PPP_ !== 'undefined' && $._PPP_.importSrtToTimeline) ? ` +
+        `$._PPP_.importSrtToTimeline(${toJsxString(escapedPath)}, ${keepInBin ? "true" : "false"}, ${safeStartTime}) : ` +
+        `JSON.stringify({ success: false, mode: "error", message: "Premiere bridge not loaded" })`;
+
       csInterface.evalScript(script, (result) => {
-        if (result && result.indexOf("SUCCESS_TRACK") === 0) {
+        let data = null;
+        try {
+          data = JSON.parse(result);
+        } catch (e) {
+          logVerbose(`Import result parse error: ${e.message}`);
+          logVerbose(`Import result: ${result}`);
+          resolve({ success: false, mode: "unknown", result });
+          return;
+        }
+
+        if (data.success && data.mode === "track") {
           log("Captions added to timeline!", "success");
           if (!saveSrtEnabled) {
-            logVerbose(`Premiere SRT item cleanup: ${result.substring(14)}`);
+            logVerbose(`Premiere SRT item cleanup: ${data.cleanup || "unknown"}`);
           }
-          resolve({ success: true, mode: "track", result });
-        } else if (result === "SUCCESS_BIN") {
+          if (data.startTimeSeconds > 0) {
+            logVerbose(`Captions inserted at ${Number(data.startTimeSeconds).toFixed(3)}s`);
+          }
+          resolve({ success: true, mode: "track", result: data });
+        } else if (data.success && data.mode === "bin") {
           const fallbackMessage = saveSrtEnabled
             ? "SRT imported to AutoCaption bin. Could not auto-add to timeline."
             : "SRT imported to Project panel for caption creation, but could not auto-add to timeline.";
           log(fallbackMessage, "info");
-          resolve({ success: true, mode: "bin", result });
-        } else if (typeof result === "string" && result.startsWith("ERROR:")) {
+          if (data.debug && data.debug.length) {
+            logVerbose(`Import debug: ${data.debug.join(" | ")}`);
+          }
+          resolve({ success: true, mode: "bin", result: data });
+        } else {
           log(
             "Import failed. SRT file was created but not added automatically.",
             "warning",
           );
-          logVerbose(`Import detail: ${result.substring(6)}`);
-          resolve({ success: false, mode: "error", result });
-        } else {
-          logVerbose(`Import result: ${result}`);
-          resolve({ success: false, mode: "unknown", result });
+          logVerbose(`Import detail: ${data.message || "Unknown error"}`);
+          if (data.debug && data.debug.length) {
+            logVerbose(`Import debug: ${data.debug.join(" | ")}`);
+          }
+          resolve({ success: false, mode: data.mode || "error", result: data });
         }
       });
     });

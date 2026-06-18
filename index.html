@@ -3,16 +3,17 @@
 
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AutoCaption</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 
 <body>
   <!-- Settings Modal -->
-  <div id="settings-modal" class="modal hidden">
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-content">
       <div class="modal-header">
-        <h2>Settings</h2>
+        <h2 id="settings-title">Settings</h2>
         <button id="close-modal-btn" class="close-btn" aria-label="Close">
           &times;
         </button>
@@ -103,13 +104,13 @@
             Clear
           </button>
         </div>
-        <div id="log-container" class="log-container"></div>
+        <div id="log-container" class="log-container" role="log" aria-live="polite" aria-relevant="additions"></div>
       </div>
     </div>
   </div>
 
   <!-- Custom Confirmation Dialog -->
-  <div id="confirm-dialog" class="modal hidden">
+  <div id="confirm-dialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal-content" style="max-width: 330px">
       <div class="modal-header">
         <h2 id="confirm-title">Confirm Action</h2>
@@ -134,7 +135,7 @@
         <span>by <b>MTIANMS</b></span>
       </div>
       <div class="header-right">
-        <div class="status-wrapper" title="Plugin Status">
+        <div class="status-wrapper" title="Plugin Status" role="status" aria-live="polite">
           <span id="server-indicator" class="indicator loading"></span>
           <span id="server-status-text" class="status-text">Starting...</span>
         </div>
@@ -149,7 +150,7 @@
     <!-- Transcribe -->
     <div id="transcribe-tab" class="tab-content active">
       <div class="control-group">
-        <label>Model Size</label>
+        <label for="model-select">Model Size</label>
         <div class="custom-dropdown" id="model-dropdown">
           <div class="dropdown-selected" id="model-selected">
             <div class="selected-info">
@@ -221,7 +222,7 @@
       </div>
 
       <div class="control-group">
-        <label>Language</label>
+        <label for="language-select">Language</label>
         <div class="custom-dropdown simple" id="language-dropdown">
           <div class="dropdown-selected" id="language-selected">
             <span class="selected-name">Auto Detect</span>
@@ -232,7 +233,8 @@
           </div>
           <div class="dropdown-options" id="language-options">
             <div class="dropdown-search">
-              <input type="text" id="language-search" placeholder="Search language..." autocomplete="off" />
+              <input type="text" id="language-search" placeholder="Search language..." autocomplete="off"
+                aria-label="Search language" />
             </div>
             <div class="dropdown-option selected" data-value="auto">
               Auto Detect
@@ -456,10 +458,10 @@
 
       <!-- Transcribe Button / Progress -->
       <div class="transcribe-button-container">
-        <button id="transcribe-btn" class="transcribe-btn" disabled>
+        <button id="transcribe-btn" class="transcribe-btn" type="button" disabled>
           <span class="btn-text">Transcribe Sequence</span>
         </button>
-        <button id="cancel-btn" class="cancel-btn hidden">Cancel</button>
+        <button id="cancel-btn" class="cancel-btn hidden" type="button">Cancel</button>
       </div>
     </div>
 
