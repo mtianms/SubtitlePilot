@@ -8,15 +8,15 @@
        ========================================================================== */
 
   /* Core Backgrounds - Flat & Neutral */
-  --bg-color: #141411;
+  --bg-color: #1e1e1e;
   /* Main application background */
-  --bg-solid: #171712;
+  --bg-solid: #1e1e1e;
   /* Solid sticky/header background */
-  --bg-elevated: #22221c;
+  --bg-elevated: #282828;
   /* Panels, Modals */
-  --bg-card: #202018;
+  --bg-card: #262626;
   /* Cards, Inputs */
-  --surface-color: #24231d;
+  --surface-color: #262626;
   /* Surface elements */
   --gradient-surface: #262626;
   /* Flat surface fallback for controls */
@@ -39,14 +39,14 @@
   --text-invert: #ffffff;
 
   /* Brand Accent - Adobe Blue (Flat) */
-  --accent-color: #f6b343;
-  /* Signal amber */
-  --accent-hover: #ffc65c;
-  --accent-bright: #ffd98a;
-  --accent-light: rgba(246, 179, 67, 0.2);
-  --accent-lighter: rgba(246, 179, 67, 0.1);
-  --accent-border: #f6b343;
-  --accent-gradient: #f6b343;
+  --accent-color: #2680eb;
+  /* Adobe Selection Blue */
+  --accent-hover: #1473e6;
+  --accent-bright: #4ea2ff;
+  --accent-light: rgba(38, 128, 235, 0.2);
+  --accent-lighter: rgba(38, 128, 235, 0.1);
+  --accent-border: #2680eb;
+  --accent-gradient: #2680eb;
   /* No gradient, solid color */
   --accent-glow: transparent;
   /* Premiere doesn't use glow */
@@ -93,8 +93,9 @@
   --spacing-xl: 20px;
 
   /* Typography - Native System Fonts */
-  --font-family: "AC Condensed", "Bahnschrift", "Aptos Narrow", sans-serif;
-  --font-mono: "AC Mono", "Cascadia Code", "Consolas", monospace;
+  --font-family:
+    "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Consolas", "Monaco", monospace;
 
   /* Animation - Fast & Efficient */
   --transition-fast: 100ms ease-out;
@@ -121,13 +122,6 @@ body {
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-@media (max-width: 360px) {
-  body {
-    font-size: 14px;
-    padding: 8px;
-  }
 }
 
 /* Utilities */
@@ -305,36 +299,11 @@ button {
   outline: none;
 }
 
-button,
-[role="button"],
-.dropdown-selected,
-.dropdown-option,
-.device-btn,
-.option-btn,
-.toggle-label,
-.mini-check,
-.slider-input {
-  cursor: pointer;
-}
-
-button:focus-visible,
-.dropdown-selected:focus-visible,
-.dropdown-option:focus-visible,
-.device-btn:focus-visible,
-.option-btn:focus-visible,
-.close-btn:focus-visible,
-.slider-input:focus-visible,
-.toggle-label:focus-within,
-.mini-check input:focus-visible + span {
-  outline: 2px solid var(--accent-bright);
-  outline-offset: 2px;
-}
-
 .icon-btn {
   background: transparent;
   color: var(--text-secondary);
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-md);
   cursor: pointer;
   font-size: 16px;
@@ -368,8 +337,8 @@ button:focus-visible,
   background-color: var(--surface-color);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
-  min-height: 36px;
-  padding: 8px 12px;
+  min-height: 30px;
+  padding: 6px 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: all var(--transition-speed);
@@ -385,8 +354,8 @@ button:focus-visible,
   background-color: var(--error-bg);
   color: var(--error-color);
   border: 1px solid var(--error-border-strong);
-  min-height: 36px;
-  padding: 8px 12px;
+  min-height: 30px;
+  padding: 6px 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: all var(--transition-speed);
@@ -492,8 +461,8 @@ button:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 30px;
-  padding: 5px 7px;
+  min-height: 23px;
+  padding: 3px 6px;
   color: var(--text-secondary);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -549,8 +518,8 @@ label {
   flex: 1;
   background-color: var(--accent-color);
   color: white;
-  min-height: 44px;
-  padding: 10px 14px;
+  min-height: 38px;
+  padding: 9px 14px;
   border-radius: var(--radius-md);
   cursor: pointer;
   font-weight: 600;
@@ -606,7 +575,6 @@ label {
 .cancel-btn {
   background: var(--error-color);
   color: white;
-  min-height: 44px;
   padding: 0 14px;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -747,8 +715,8 @@ label {
   color: var(--text-secondary);
   font-size: 18px;
   cursor: pointer;
-  width: 34px;
-  height: 34px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   padding-bottom: 2px;
   border-radius: 4px;
@@ -932,7 +900,7 @@ label {
 /* Auto Label Indicator */
 .device-auto-label {
   margin: 0 10px 10px 10px;
-  min-height: 36px;
+  height: 28px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -947,7 +915,7 @@ label {
 }
 
 .device-btn {
-  min-height: 36px;
+  height: 28px;
   box-sizing: border-box;
   flex: 1;
   display: flex;
@@ -1401,8 +1369,8 @@ label {
   background: var(--gradient-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  min-height: 40px;
-  padding: 8px 10px;
+  min-height: 34px;
+  padding: 7px 10px;
   cursor: pointer;
   transition: all var(--transition-speed);
 }
@@ -1490,8 +1458,7 @@ label {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  min-height: 36px;
-  padding: 7px 8px;
+  padding: 6px 8px;
   cursor: pointer;
   border-bottom: 1px solid var(--border-color);
   transition: background-color var(--transition-speed);
@@ -1539,8 +1506,8 @@ label {
 
 /* Option Button (Download/Checkmark) */
 .option-btn {
-  width: 30px;
-  height: 30px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
@@ -1680,255 +1647,4 @@ body.light-theme ::-webkit-scrollbar-thumb:hover {
 /* Ensure custom dropdowns look good in light mode */
 body.light-theme .custom-dropdown .dropdown-options {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* ========================================================================
-   Industrial Caption Console Theme
-   ======================================================================== */
-
-@font-face {
-  font-family: "AC Condensed";
-  src: local("Bahnschrift");
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "AC Mono";
-  src: local("Cascadia Code"), local("Consolas");
-  font-display: swap;
-}
-
-body {
-  background:
-    radial-gradient(circle at 88% 0%, rgba(246, 179, 67, 0.12), transparent 30%),
-    linear-gradient(90deg, rgba(246, 179, 67, 0.035) 1px, transparent 1px),
-    var(--bg-color);
-  background-size: auto, 18px 18px, auto;
-  letter-spacing: 0.01em;
-}
-
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
-    radial-gradient(rgba(255, 255, 255, 0.09) 0.8px, transparent 0.8px);
-  background-size: 100% 7px, 9px 9px;
-  mix-blend-mode: screen;
-  opacity: 0.5;
-}
-
-.header-wrapper,
-.container,
-.modal {
-  position: relative;
-  z-index: 1;
-}
-
-.header-wrapper {
-  overflow: hidden;
-  border-bottom: 1px solid rgba(246, 179, 67, 0.35);
-  box-shadow:
-    0 10px 24px rgba(0, 0, 0, 0.32),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
-}
-
-.header-wrapper::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
-  width: 5px;
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--accent-color) 0 7px,
-    transparent 7px 12px
-  );
-  box-shadow: 0 0 18px rgba(246, 179, 67, 0.5);
-}
-
-.header-wrapper::after {
-  content: "CAPTION SIGNAL";
-  position: absolute;
-  right: 10px;
-  bottom: 3px;
-  color: rgba(246, 179, 67, 0.42);
-  font-family: var(--font-mono);
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-}
-
-.header-left h1 {
-  color: var(--accent-bright);
-  font-family: var(--font-family);
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.header-left span {
-  font-family: var(--font-mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.status-wrapper {
-  background: rgba(20, 20, 17, 0.82);
-  border-color: rgba(246, 179, 67, 0.28);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
-}
-
-.status-text,
-.log-container,
-.formatter-kicker,
-.mini-label,
-.models-total-size,
-.diagnostic-detail {
-  font-family: var(--font-mono);
-}
-
-.control-group > label {
-  color: var(--accent-bright);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-}
-
-.formatter-panel,
-.toggle-label,
-.models-list-container,
-.diagnostics-summary,
-.dropdown-selected,
-.dropdown-options,
-.log-container {
-  border-color: rgba(246, 179, 67, 0.22);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.025),
-    0 10px 18px rgba(0, 0, 0, 0.18);
-}
-
-.formatter-panel {
-  background:
-    linear-gradient(135deg, rgba(246, 179, 67, 0.08), transparent 38%),
-    var(--surface-color);
-}
-
-.dropdown-selected,
-.compact-field input,
-.dropdown-search input,
-.formatter-slider-row,
-.mini-check span,
-.device-auto-label,
-.device-btn,
-.model-item {
-  background: rgba(16, 16, 13, 0.62);
-}
-
-.dropdown-option:hover,
-.model-item:hover,
-.secondary-btn:hover,
-.device-btn:hover:not(.selected) {
-  background: rgba(246, 179, 67, 0.11);
-}
-
-.dropdown-option.selected,
-.device-btn.selected,
-.mini-check input:checked + span {
-  background: rgba(246, 179, 67, 0.18);
-  color: var(--accent-bright);
-}
-
-.transcribe-btn {
-  position: relative;
-  overflow: hidden;
-  color: #1a1206;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.28), transparent 34%),
-    var(--accent-color);
-  border: 1px solid rgba(255, 217, 138, 0.74);
-  box-shadow:
-    0 14px 28px rgba(246, 179, 67, 0.2),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.22);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.transcribe-btn::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    90deg,
-    transparent 0 12px,
-    rgba(20, 20, 17, 0.12) 12px 13px
-  );
-  pointer-events: none;
-}
-
-.transcribe-btn:hover:not(:disabled) {
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.34), transparent 34%),
-    var(--accent-hover);
-  box-shadow:
-    0 16px 32px rgba(246, 179, 67, 0.28),
-    inset 0 -2px 0 rgba(0, 0, 0, 0.2);
-}
-
-.transcribe-btn .btn-text {
-  position: relative;
-  z-index: 1;
-}
-
-.transcribe-btn.loading {
-  color: var(--text-primary);
-  background: var(--surface-active);
-}
-
-.modal-content {
-  background:
-    linear-gradient(160deg, rgba(246, 179, 67, 0.09), transparent 34%),
-    var(--bg-card);
-}
-
-.modal-header {
-  border-bottom-color: rgba(246, 179, 67, 0.24);
-}
-
-.slider-value,
-.diagnostics-chip,
-.diagnostic-badge {
-  font-family: var(--font-mono);
-  letter-spacing: 0.06em;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .header-wrapper::before {
-    animation: signalSweep 2.8s steps(8) infinite;
-  }
-
-  @keyframes signalSweep {
-    50% {
-      filter: brightness(1.35);
-      opacity: 0.76;
-    }
-  }
 }
