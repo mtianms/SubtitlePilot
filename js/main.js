@@ -1026,8 +1026,8 @@
   }
 
   function getProgressDisplayMessage(message, meta = null) {
-    return message;
-    return etaText ? `${message} · ${etaLabel}` : message;
+    const etaText = formatEta(meta && meta.remainingMs);
+    return etaText ? `${message} · ${etaText}` : message;
   }
 
   function updateProgressUI(percent, message, meta = null) {
