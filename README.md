@@ -1,123 +1,77 @@
 # AutoCaption
 
-AutoCaption adalah panel Adobe Premiere Pro untuk membuat subtitle otomatis dari sequence aktif. Panel mengekspor audio, menjalankan Whisper.cpp secara lokal, membuat file SRT, lalu mencoba menambahkan caption ke timeline Premiere Pro.
+Panel Adobe Premiere Pro untuk membuat subtitle otomatis dari sequence aktif memakai Whisper.cpp lokal.
+
+AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, membuat file SRT, lalu mencoba mengimpor caption ke timeline Premiere Pro.
+
+## Quick Start
+
+1. Salin folder project ke folder CEP extension:
+
+   ```text
+   %APPDATA%\Adobe\CEP\extensions\com.mtianms.autocaption
+   ```
+
+2. Aktifkan unsigned CEP extension bila panel belum muncul:
+
+   ```bat
+   reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
+   reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
+   reg add HKCU\Software\Adobe\CSXS.13 /v PlayerDebugMode /t REG_SZ /d 1 /f
+   reg add HKCU\Software\Adobe\CSXS.14 /v PlayerDebugMode /t REG_SZ /d 1 /f
+   reg add HKCU\Software\Adobe\CSXS.15 /v PlayerDebugMode /t REG_SZ /d 1 /f
+   ```
+
+3. Pasang runtime Whisper dari folder extension:
+
+   ```bat
+   setup.bat
+   ```
+
+4. Restart Premiere Pro.
+5. Buka panel:
+
+   ```text
+   Window > Extensions > AutoCaption
+   ```
+
+6. Buka project dan sequence, klik `Transcribe Sequence`.
+
+## Kebutuhan
+
+| Kebutuhan | Catatan |
+| --- | --- |
+| Windows | Target utama extension |
+| Adobe Premiere Pro | 2022 atau lebih baru |
+| CEP runtime | Node.js enabled |
+| Internet | Diperlukan saat download model pertama kali |
+| NVIDIA GPU | Opsional, untuk mode CUDA |
 
 ## Fitur
 
-- Transkripsi lokal lewat Whisper.cpp, tanpa server HTTP.
+- Transkripsi lokal lewat Whisper.cpp; tidak perlu server HTTP.
 - Pilihan model Whisper: Tiny, Base, Small, Medium, Large.
-- Auto detect bahasa atau pilih bahasa manual.
-- Mode GPU CUDA bila NVIDIA GPU dan runtime CUDA tersedia.
-- Fallback CPU bila GPU tidak tersedia.
-- Format subtitle:
-  - batas kata per baris,
+- Deteksi bahasa otomatis atau pilih bahasa manual.
+- Mode CUDA bila NVIDIA GPU dan runtime CUDA tersedia.
+- Fallback CPU bila GPU tidak tersedia atau dipilih manual.
+- Formatting subtitle:
+  - batas kata per caption,
   - hapus titik,
   - hapus koma di akhir,
   - trim spasi,
   - kapitalisasi awal kalimat.
-- Simpan SRT opsional.
+- Simpan file SRT opsional.
 - Auto-import SRT ke timeline Premiere Pro bila API caption tersedia.
 - Manajemen model: lihat ukuran model, hapus model tertentu, hapus semua model.
 - Diagnostics untuk cek binary, CUDA, folder data, model, dan bridge JSX.
 - Logging normal dan verbose untuk debugging.
-
-## Kebutuhan
-
-- Windows.
-- Adobe Premiere Pro 2022 atau lebih baru.
-- CEP runtime dengan Node.js enabled.
-- Internet untuk download model Whisper pertama kali.
-- Opsional: NVIDIA GPU + driver NVIDIA untuk mode CUDA.
-
-## Struktur Penting
-
-```text
-AutoCaption/
-├─ CSXS/manifest.xml        # Manifest CEP extension
-├─ index.html               # UI panel
-├─ js/main.js               # Frontend panel + Premiere bridge calls
-├─ jsx/premiere.jsx         # ExtendScript bridge untuk Premiere Pro
-├─ lib/api.js               # Direct API tanpa server
-├─ lib/transcribe.js        # Runner Whisper.cpp
-├─ lib/downloader.js        # Download model Whisper
-├─ lib/gpu-detect.js        # Deteksi NVIDIA GPU
-├─ lib/paths.js             # Path plugin dan data user
-├─ assets/AudioWav.epr      # Preset export audio WAV
-└─ setup.bat                # Download runtime Whisper/CUDA ke bin/
-```
-
-Data user disimpan di:
-
-```text
-%APPDATA%\AutoCaption\
-├─ models\        # model ggml-*.bin
-├─ temp\          # file WAV sementara
-├─ items\         # file pendukung Premiere
-└─ settings.json  # pengaturan panel
-```
-
-## Instalasi
-
-### 1. Salin extension ke folder CEP
-
-Salin folder project ini ke folder CEP extensions, contoh:
-
-```text
-%APPDATA%\Adobe\CEP\extensions\com.mtianms.autocaption
-```
-
-Atau pakai folder global:
-
-```text
-C:\Program Files (x86)\Common Files\Adobe\CEP\extensions\com.mtianms.autocaption
-```
-
-### 2. Izinkan unsigned CEP extension
-
-Jika panel tidak muncul, aktifkan PlayerDebugMode lewat Registry:
-
-```bat
-reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.13 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.14 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.15 /v PlayerDebugMode /t REG_SZ /d 1 /f
-```
-
-Restart Premiere Pro setelah mengubah Registry.
-
-### 3. Pasang runtime Whisper
-
-Jalankan:
-
-```bat
-setup.bat
-```
-
-Script ini membuat folder `bin/`, download runtime dari GitHub release, lalu ekstrak file Whisper/CUDA ke `bin/`.
-
-Runtime dianggap siap bila salah satu binary ini ada di `bin/`:
-
-- `whisper-cli.exe`
-- `main.exe`
-- `whisper.exe`
-
-CUDA dianggap tersedia bila `bin/ggml-cuda.dll` ada.
-
-### 4. Buka panel di Premiere Pro
-
-Di Premiere Pro:
-
-```text
-Window > Extensions > AutoCaption
-```
 
 ## Cara Pakai
 
 1. Buka project Premiere Pro.
 2. Save project terlebih dahulu.
 3. Buka sequence yang ingin dibuat subtitle.
-4. Buka panel AutoCaption.
+4. Buka panel `AutoCaption`.
 5. Pilih model Whisper.
 6. Pilih bahasa atau biarkan `Auto Detect`.
 7. Atur format subtitle bila perlu.
@@ -132,9 +86,35 @@ Output SRT disimpan di folder project Premiere:
 ...
 ```
 
-Jika `Save SRT` dimatikan, file SRT sementara akan dihapus setelah caption berhasil masuk ke timeline.
+Jika `Save SRT` dimatikan, file SRT sementara dihapus setelah caption berhasil masuk ke timeline.
 
-## Model Whisper
+## Konfigurasi
+
+### Settings panel
+
+Buka tombol Settings di kanan atas panel.
+
+| Pengaturan | Fungsi |
+| --- | --- |
+| Storage Management | Hapus model yang sudah di-download |
+| Diagnostics | Cek folder, binary, CUDA, GPU, model, dan JSX bridge |
+| Manual Device Selection | Paksa GPU atau CPU |
+| Verbose Logging | Tampilkan log teknis detail |
+| System Logs | Lihat proses dan error |
+
+### Data user
+
+Data user disimpan di:
+
+```text
+%APPDATA%\AutoCaption\
+├─ models\        # model ggml-*.bin
+├─ temp\          # file WAV sementara
+├─ items\         # file pendukung Premiere
+└─ settings.json  # pengaturan panel
+```
+
+### Model Whisper
 
 | Model | Ukuran | Catatan |
 | --- | ---: | --- |
@@ -146,17 +126,42 @@ Jika `Save SRT` dimatikan, file SRT sementara akan dihapus setelah caption berha
 
 Model di-download otomatis dari Hugging Face saat pertama kali dipakai. File model disimpan di `%APPDATA%\AutoCaption\models`.
 
-## Pengaturan
+## Runtime Whisper
 
-Buka tombol Settings di kanan atas panel.
+`setup.bat` membuat folder `bin/`, download runtime dari GitHub release, ekstrak ke `bin.tmp`, validasi file wajib, lalu swap ke `bin/`.
 
-Pengaturan tersedia:
+Runtime dianggap siap bila `bin/` berisi salah satu binary ini:
 
-- Storage Management: hapus model yang sudah di-download.
-- Diagnostics: cek folder, binary, CUDA, GPU, model, dan JSX bridge.
-- Manual Device Selection: paksa GPU atau CPU.
-- Verbose Logging: tampilkan log teknis detail.
-- System Logs: lihat proses dan error.
+- `whisper-cli.exe`
+- `main.exe`
+- `whisper.exe`
+
+Runtime juga wajib memiliki:
+
+- `whisper.dll`
+- `ggml.dll`
+- `ggml-base.dll`
+- `ggml-cpu.dll`
+
+CUDA dianggap tersedia bila `bin/ggml-cuda.dll` ada.
+
+## Struktur Project
+
+```text
+AutoCaption/
+├─ CSXS/manifest.xml        # Manifest CEP extension
+├─ index.html               # UI panel
+├─ js/main.js               # Frontend panel + Premiere bridge calls
+├─ jsx/premiere.jsx         # ExtendScript bridge untuk Premiere Pro
+├─ lib/api.js               # Direct API tanpa server lokal
+├─ lib/transcribe.js        # Runner Whisper.cpp
+├─ lib/downloader.js        # Download model Whisper
+├─ lib/gpu-detect.js        # Deteksi NVIDIA GPU dan binary Whisper
+├─ lib/paths.js             # Path plugin dan data user
+├─ assets/AudioWav.epr      # Preset export audio WAV
+├─ setup.bat                # Download runtime Whisper/CUDA ke bin/
+└─ test/self-check.js       # Self-check ringan untuk helper inti
+```
 
 ## Troubleshooting
 
@@ -177,6 +182,7 @@ Pengaturan tersedia:
 
 - Jalankan `setup.bat`.
 - Pastikan folder `bin/` berisi `whisper-cli.exe`, `main.exe`, atau `whisper.exe`.
+- Pastikan DLL runtime wajib ada di `bin/`.
 
 ### GPU tidak terdeteksi
 
@@ -195,13 +201,23 @@ Pengaturan tersedia:
 
 AutoCaption tetap membuat file SRT. Import manual lewat Premiere Pro bila auto-import gagal.
 
+## Development
+
+Jalankan self-check tanpa dependency tambahan:
+
+```bat
+node test\self-check.js
+```
+
+Self-check saat ini memvalidasi helper settings, atomic write, dan ekspor fungsi deteksi GPU.
+
 ## Catatan Teknis
 
 - Panel memakai Direct API lewat Node.js di CEP, bukan server lokal.
 - Audio diekspor sebagai WAV memakai preset `assets/AudioWav.epr`.
 - Whisper berjalan lewat `child_process.spawn` dari `lib/transcribe.js`.
 - SRT diproses ulang untuk formatting, trimming durasi timeline, dan pembersihan echo caption di akhir.
-- Cancel akan menghentikan proses transkripsi dan download aktif.
+- Cancel menghentikan proses transkripsi dan download aktif.
 
 ## Lisensi
 
