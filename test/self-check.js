@@ -5,6 +5,7 @@ const path = require("path");
 
 const utils = require("../lib/utils");
 const gpu = require("../lib/gpu-detect");
+const transcribe = require("../lib/transcribe");
 
 function withTempDir(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autocaption-test-"));
@@ -49,5 +50,39 @@ withTempDir((dir) => {
 });
 
 assert.equal(typeof gpu.resolveNvidiaSmi, "function");
+
+const duplicateSrt = `1
+00:00:00,000 --> 00:00:02,000
+Halo dunia ini test
+
+2
+00:00:02,500 --> 00:00:04,000
+Halo dunia ini test
+
+3
+00:00:10,000 --> 00:00:12,000
+Kalimat baru aman`;
+const dedupedSrt = transcribe.removeNearDuplicateCaptions(duplicateSrt);
+assert.equal((dedupedSrt.match(/^\d+$/gm) || []).length, 2);
+assert.match(dedupedSrt, /Kalimat baru aman/);
+
+const trailingEchoSrt = `1
+00:00:00,000 --> 00:00:02,000
+Opening line with enough words
+
+2
+00:00:03,000 --> 00:00:04,000
+Real middle caption here
+
+3
+00:00:12,000 --> 00:00:13,000
+Opening line with enough words
+
+4
+00:00:13,600 --> 00:00:14,000
+Opening line with enough words`;
+const trimmedEchoSrt = transcribe.removeTrailingEchoCaptions(trailingEchoSrt, 14);
+assert.equal((trimmedEchoSrt.match(/^\d+$/gm) || []).length, 2);
+assert.doesNotMatch(trimmedEchoSrt, /00:00:12,000/);
 
 console.log("self-check ok");
