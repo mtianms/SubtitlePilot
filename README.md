@@ -6,13 +6,19 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
 
 ## Quick Start
 
-1. Salin folder project ke folder CEP extension:
+1. Siapkan runtime Whisper untuk development dari root project:
+
+   ```bat
+   setup.bat
+   ```
+
+2. Salin isi folder `plugin` ke folder CEP extension:
 
    ```text
    %APPDATA%\Adobe\CEP\extensions\com.mtianms.autocaption
    ```
 
-2. Aktifkan unsigned CEP extension bila panel belum muncul:
+3. Aktifkan unsigned CEP extension bila panel belum muncul:
 
    ```bat
    reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
@@ -20,12 +26,6 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
    reg add HKCU\Software\Adobe\CSXS.13 /v PlayerDebugMode /t REG_SZ /d 1 /f
    reg add HKCU\Software\Adobe\CSXS.14 /v PlayerDebugMode /t REG_SZ /d 1 /f
    reg add HKCU\Software\Adobe\CSXS.15 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   ```
-
-3. Pasang runtime Whisper dari folder extension:
-
-   ```bat
-   setup.bat
    ```
 
 4. Restart Premiere Pro.
@@ -128,9 +128,9 @@ Model di-download otomatis dari Hugging Face saat pertama kali dipakai. File mod
 
 ## Runtime Whisper
 
-`setup.bat` membuat folder `bin/`, download runtime dari GitHub release, ekstrak ke `bin.tmp`, validasi file wajib, lalu swap ke `bin/`.
+`setup.bat` membuat atau memperbarui runtime di `plugin/bin/`, memakai `plugin/bin.tmp` untuk ekstraksi sementara, lalu swap ke `plugin/bin/`.
 
-Runtime dianggap siap bila `bin/` berisi salah satu binary ini:
+Runtime dianggap siap bila `plugin/bin/` berisi salah satu binary ini:
 
 - `whisper-cli.exe`
 - `main.exe`
@@ -143,24 +143,26 @@ Runtime juga wajib memiliki:
 - `ggml-base.dll`
 - `ggml-cpu.dll`
 
-CUDA dianggap tersedia bila `bin/ggml-cuda.dll` ada.
+CUDA dianggap tersedia bila `plugin/bin/ggml-cuda.dll` ada.
 
 ## Struktur Project
 
 ```text
 AutoCaption/
-├─ CSXS/manifest.xml        # Manifest CEP extension
-├─ index.html               # UI panel
-├─ js/main.js               # Frontend panel + Premiere bridge calls
-├─ jsx/premiere.jsx         # ExtendScript bridge untuk Premiere Pro
-├─ lib/api.js               # Direct API tanpa server lokal
-├─ lib/transcribe.js        # Runner Whisper.cpp
-├─ lib/downloader.js        # Download model Whisper
-├─ lib/gpu-detect.js        # Deteksi NVIDIA GPU dan binary Whisper
-├─ lib/paths.js             # Path plugin dan data user
-├─ assets/AudioWav.epr      # Preset export audio WAV
-├─ setup.bat                # Download runtime Whisper/CUDA ke bin/
-└─ test/self-check.js       # Self-check ringan untuk helper inti
+├─ plugin/                    # Root extension CEP; folder ini yang disalin ke Adobe
+│  ├─ CSXS/manifest.xml       # Manifest CEP extension
+│  ├─ client/                 # HTML, CSS, browser/CEP JavaScript, dan asset UI
+│  │  ├─ index.html
+│  │  ├─ css/style.css
+│  │  ├─ js/main.js
+│  │  ├─ js/CSInterface.js
+│  │  └─ assets/AudioWav.epr  # Preset export audio WAV
+│  ├─ host/jsx/premiere.jsx   # ExtendScript bridge untuk Premiere Pro
+│  ├─ lib/                    # Direct API dan runner Whisper.cpp
+│  └─ bin/                    # Runtime Whisper/CUDA
+├─ setup.bat                  # Setup runtime development ke plugin/bin/
+├─ test/self-check.js         # Self-check ringan untuk helper inti
+└─ docs/audit-fix-plan.md     # Catatan audit dan rencana perbaikan
 ```
 
 ## Troubleshooting
@@ -168,27 +170,27 @@ AutoCaption/
 ### Panel tidak muncul di Premiere Pro
 
 - Pastikan folder extension ada di folder CEP extensions.
-- Pastikan `CSXS/manifest.xml` ada.
+- Pastikan `plugin/CSXS/manifest.xml` ada.
 - Aktifkan `PlayerDebugMode` Registry.
 - Restart Premiere Pro.
 
 ### Status panel `Error`
 
 - Buka Settings > Diagnostics.
-- Pastikan `lib/api.js` bisa dimuat.
+- Pastikan `plugin/lib/api.js` bisa dimuat.
 - Pastikan path extension tidak rusak.
 
 ### `Whisper binary not found`
 
-- Jalankan `setup.bat`.
-- Pastikan folder `bin/` berisi `whisper-cli.exe`, `main.exe`, atau `whisper.exe`.
-- Pastikan DLL runtime wajib ada di `bin/`.
+- Jalankan `setup.bat` dari root project.
+- Pastikan folder `plugin/bin/` berisi `whisper-cli.exe`, `main.exe`, atau `whisper.exe`.
+- Pastikan DLL runtime wajib ada di `plugin/bin/`.
 
 ### GPU tidak terdeteksi
 
 - Pastikan NVIDIA driver terpasang.
 - Pastikan `nvidia-smi` bisa jalan dari Command Prompt.
-- Pastikan `bin/ggml-cuda.dll` ada.
+- Pastikan `plugin/bin/ggml-cuda.dll` ada.
 - Jika masih gagal, pakai CPU mode.
 
 ### Model download gagal
@@ -214,8 +216,8 @@ Self-check saat ini memvalidasi helper settings, atomic write, dan ekspor fungsi
 ## Catatan Teknis
 
 - Panel memakai Direct API lewat Node.js di CEP, bukan server lokal.
-- Audio diekspor sebagai WAV memakai preset `assets/AudioWav.epr`.
-- Whisper berjalan lewat `child_process.spawn` dari `lib/transcribe.js`.
+- Audio diekspor sebagai WAV memakai preset `plugin/client/assets/AudioWav.epr`.
+- Whisper berjalan lewat `child_process.spawn` dari `plugin/lib/transcribe.js`.
 - SRT diproses ulang untuk formatting, trimming durasi timeline, dan pembersihan echo caption di akhir.
 - Cancel menghentikan proses transkripsi dan download aktif.
 

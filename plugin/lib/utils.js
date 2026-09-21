@@ -127,7 +127,7 @@ function writeFileAtomic(filePath, data, encoding = "utf8") {
 function normalizeFormatterOptions(options = {}) {
   return {
     removePeriods: options.removePeriods !== false,
-    removeTrailingCommas: options.removeTrailingCommas !== false,
+    removeTrailingCommas: true,
     trimWhitespace: options.trimWhitespace !== false,
     capitalizeSentences: options.capitalizeSentences === true,
   };

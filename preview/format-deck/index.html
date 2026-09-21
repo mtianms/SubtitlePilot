@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AutoCaption · Format Deck Layout Preview</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #161616;
+        --bg-elevated: #202020;
+        --surface: #262626;
+        --surface-hover: #303030;
+        --surface-active: #3d3d3d;
+        --border: #3b3b3b;
+        --border-subtle: #303030;
+        --text: #d5d5d5;
+        --text-secondary: #999;
+        --text-muted: #747474;
+        --accent: #2680eb;
+        --accent-bright: #4ea2ff;
+        --accent-light: rgba(38, 128, 235, 0.2);
+        --shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+        --radius: 5px;
+        --font: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        --mono: "Consolas", "Monaco", monospace;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        min-width: 320px;
+        margin: 0;
+        padding: 28px;
+        color: var(--text);
+        background:
+          radial-gradient(circle at 12% 0%, rgba(38, 128, 235, 0.12), transparent 28rem),
+          var(--bg);
+        font: 13px/1.45 var(--font);
+      }
+
+      .page {
+        width: min(1120px, 100%);
+        margin: 0 auto;
+      }
+
+      .page-header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 22px;
+      }
+
+      .eyebrow,
+      .variant-kicker,
+      .fd-kicker {
+        color: var(--text-secondary);
+        font: 700 10px/1 var(--mono);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      h1, h2, h3, p { margin: 0; }
+
+      h1 {
+        margin-top: 8px;
+        color: #fff;
+        font-size: clamp(22px, 4vw, 32px);
+        line-height: 1.1;
+      }
+
+      .intro {
+        max-width: 540px;
+        margin-top: 9px;
+        color: var(--text-secondary);
+      }
+
+      .host-badge,
+      .variant-tag {
+        flex: 0 0 auto;
+        padding: 5px 8px;
+        color: var(--accent-bright);
+        background: var(--accent-light);
+        border: 1px solid rgba(78, 162, 255, 0.34);
+        border-radius: 4px;
+        font: 700 10px/1 var(--mono);
+        white-space: nowrap;
+      }
+
+      .variants {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .variant {
+        min-width: 0;
+        padding: 12px;
+        background: rgba(38, 38, 38, 0.82);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        box-shadow: var(--shadow);
+      }
+
+      .variant.recommended {
+        border-color: rgba(38, 128, 235, 0.72);
+      }
+
+      .variant-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 44px;
+        margin-bottom: 10px;
+      }
+
+      .variant h2 {
+        margin-top: 4px;
+        color: #fff;
+        font-size: 15px;
+        line-height: 1.2;
+      }
+
+      .variant-description {
+        min-height: 42px;
+        margin-top: 8px;
+        color: var(--text-secondary);
+        font-size: 11px;
+      }
+
+      .mock-panel {
+        min-height: 184px;
+        padding: 9px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+      }
+
+      .fd-header,
+      .fd-disclosure {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .fd-title {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .fd-title h3 {
+        color: #fff;
+        font-size: 12px;
+        line-height: 1.2;
+        white-space: nowrap;
+      }
+
+      .fd-value {
+        min-width: 29px;
+        padding: 2px 5px;
+        color: var(--accent-bright);
+        background: var(--accent-light);
+        border: 1px solid rgba(78, 162, 255, 0.34);
+        border-radius: 3px;
+        font: 700 10px/1.2 var(--mono);
+        text-align: center;
+      }
+
+      .fd-slider {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 7px;
+        margin-top: 8px;
+        padding: 5px 6px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-subtle);
+        border-radius: 4px;
+      }
+
+      .fd-slider label {
+        color: var(--text-secondary);
+        font: 10px var(--mono);
+        white-space: nowrap;
+      }
+
+      input[type="range"] {
+        width: 100%;
+        height: 4px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+
+      .fd-toggles {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 3px;
+        margin-top: 5px;
+      }
+
+      .fd-toggle {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 23px;
+        padding: 2px 4px;
+        color: var(--text-secondary);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-subtle);
+        border-radius: 3px;
+        font-size: 10px;
+        font-weight: 600;
+        text-align: center;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .fd-toggle:has(input:checked) {
+        color: var(--text);
+        background: var(--surface-active);
+        border-color: var(--accent);
+      }
+
+      .fd-toggle input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .fd-toggle:focus-within {
+        outline: 2px solid var(--accent-bright);
+        outline-offset: 2px;
+      }
+
+      /* A: all controls stay in one compact rail. */
+      .layout-a .fd-toggles {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      /* B: the slider gets a dedicated column beside the rule toggles. */
+      .layout-b .mock-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+        align-items: start;
+        gap: 8px;
+      }
+
+      .layout-b .fd-header {
+        grid-column: 1 / -1;
+      }
+
+      .layout-b .fd-slider {
+        grid-template-columns: 1fr;
+        gap: 5px;
+        margin-top: 0;
+      }
+
+      .layout-b .fd-slider output {
+        display: none;
+      }
+
+      .layout-b .fd-toggles {
+        margin-top: 0;
+      }
+
+      /* C: the dense state is visible first; the details are interactive. */
+      .fd-disclosure {
+        width: 100%;
+        padding: 0;
+        color: inherit;
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .fd-disclosure-summary {
+        display: flex;
+        align-items: baseline;
+        gap: 7px;
+      }
+
+      .fd-disclosure-summary strong {
+        color: #fff;
+        font-size: 12px;
+      }
+
+      .fd-disclosure-summary span:last-child {
+        color: var(--text-muted);
+        font-size: 10px;
+      }
+
+      .fd-chevron {
+        color: var(--accent-bright);
+        font-size: 14px;
+        transition: transform 120ms ease-out;
+      }
+
+      .fd-disclosure[aria-expanded="true"] .fd-chevron {
+        transform: rotate(180deg);
+      }
+
+      .layout-c .fd-details {
+        display: none;
+        margin-top: 8px;
+      }
+
+      .layout-c .fd-details.open {
+        display: block;
+      }
+
+      .layout-c .mock-panel {
+        min-height: 184px;
+      }
+
+      .tip {
+        margin-top: 18px;
+        padding: 12px 14px;
+        color: var(--text-secondary);
+        background: rgba(38, 128, 235, 0.08);
+        border-left: 2px solid var(--accent);
+        border-radius: 0 4px 4px 0;
+        font-size: 12px;
+      }
+
+      @media (max-width: 840px) {
+        body { padding: 18px; }
+        .variants { grid-template-columns: 1fr; }
+        .variant-description { min-height: auto; }
+      }
+
+      @media (max-width: 440px) {
+        .page-header { display: block; }
+        .host-badge { display: inline-block; margin-top: 12px; }
+        .layout-a .fd-toggles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .layout-a .fd-toggle { padding-right: 2px; padding-left: 2px; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .layout-b .mock-panel { grid-template-columns: 1fr; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <div>
+          <div class="eyebrow">AutoCaption · localhost prototype</div>
+          <h1>Format Deck layout options</h1>
+          <p class="intro">
+            Three compact arrangements for the same four formatting rules and the Words/line control.
+            Try the controls, then choose the layout that feels fastest inside Premiere.
+          </p>
+        </div>
+        <span class="host-badge">CEP / Premiere theme</span>
+      </header>
+
+      <section class="variants" aria-label="Format Deck layout alternatives">
+        <article class="variant recommended">
+          <div class="variant-header">
+            <div>
+              <div class="variant-kicker">A · Recommended</div>
+              <h2>Compact control rail</h2>
+            </div>
+            <span class="variant-tag">Fast scan</span>
+          </div>
+          <div class="mock-panel layout-a">
+            <div class="fd-header">
+              <div class="fd-title"><h3>Subtitle Format</h3></div>
+              <output class="fd-value" data-output="a">Auto</output>
+            </div>
+            <div class="fd-slider">
+              <label for="a-slider">Words/line</label>
+              <input id="a-slider" type="range" min="0" max="20" value="0" data-range="a" />
+              <output data-range-output="a">Auto</output>
+            </div>
+            <div class="fd-toggles">
+              <label class="fd-toggle" title="Remove periods from subtitle text"><input type="checkbox" checked />No dots</label>
+              <label class="fd-toggle" title="Trim extra spaces from subtitle text"><input type="checkbox" checked />Trim</label>
+              <label class="fd-toggle" title="Capitalize the first letter"><input type="checkbox" />Capitalize</label>
+            </div>
+          </div>
+          <p class="variant-description">All controls remain visible in one compact rail. Best for frequent adjustments.</p>
+        </article>
+
+        <article class="variant">
+          <div class="variant-header">
+            <div>
+              <div class="variant-kicker">B · Split</div>
+              <h2>Two-column controls</h2>
+            </div>
+            <span class="variant-tag">Shortest</span>
+          </div>
+          <div class="mock-panel layout-b">
+            <div class="fd-header">
+              <div class="fd-title"><span class="fd-kicker">Format Deck</span><h3>Subtitle Format</h3></div>
+              <output class="fd-value" data-output="b">Auto</output>
+            </div>
+            <div class="fd-slider">
+              <label for="b-slider">Words/line</label>
+              <input id="b-slider" type="range" min="0" max="20" value="0" data-range="b" />
+              <output data-range-output="b">Auto</output>
+            </div>
+            <div class="fd-toggles">
+              <label class="fd-toggle" title="Remove periods from subtitle text"><input type="checkbox" checked />No dots</label>
+              <label class="fd-toggle" title="Trim extra spaces from subtitle text"><input type="checkbox" checked />Trim</label>
+              <label class="fd-toggle" title="Capitalize the first letter"><input type="checkbox" />Capitalize</label>
+            </div>
+          </div>
+          <p class="variant-description">The slider and rules sit side by side. Most compact, but denser on narrow panels.</p>
+        </article>
+
+        <article class="variant">
+          <div class="variant-header">
+            <div>
+              <div class="variant-kicker">C · Progressive</div>
+              <h2>Collapsible deck</h2>
+            </div>
+            <span class="variant-tag">Minimal</span>
+          </div>
+          <div class="mock-panel layout-c">
+            <button class="fd-disclosure" type="button" aria-expanded="false" aria-controls="c-details">
+              <span class="fd-disclosure-summary">
+                <strong>Format Deck</strong>
+                <span>Auto · 3 rules active</span>
+              </span>
+              <span class="fd-chevron" aria-hidden="true">⌄</span>
+            </button>
+            <div class="fd-details" id="c-details">
+              <div class="fd-slider">
+                <label for="c-slider">Words/line</label>
+                <input id="c-slider" type="range" min="0" max="20" value="0" data-range="c" />
+                <output data-range-output="c">Auto</output>
+              </div>
+              <div class="fd-toggles">
+                <label class="fd-toggle" title="Remove periods from subtitle text"><input type="checkbox" checked />No dots</label>
+                <label class="fd-toggle" title="Trim extra spaces from subtitle text"><input type="checkbox" checked />Trim</label>
+                <label class="fd-toggle" title="Capitalize the first letter"><input type="checkbox" />Capitalize</label>
+              </div>
+            </div>
+          </div>
+          <p class="variant-description">Saves the most space when idle, but formatting controls require an extra click.</p>
+        </article>
+      </section>
+
+      <p class="tip"><strong>Prototype only:</strong> this page is isolated from the plugin. Pick a direction first; then the selected layout can be transferred to the plugin UI.</p>
+    </main>
+
+    <script>
+      document.querySelectorAll("[data-range]").forEach((range) => {
+        const key = range.dataset.range;
+        const outputs = document.querySelectorAll(`[data-range-output="${key}"]`);
+        const headerOutput = document.querySelector(`[data-output="${key}"]`);
+        const update = () => {
+          const value = Number(range.value);
+          const label = value === 0 ? "Auto" : String(value);
+          outputs.forEach((output) => { output.textContent = label; });
+          if (headerOutput) headerOutput.textContent = label;
+        };
+        range.addEventListener("input", update);
+        update();
+      });
+
+      const disclosure = document.querySelector(".fd-disclosure");
+      const details = document.getElementById("c-details");
+      disclosure.addEventListener("click", () => {
+        const expanded = disclosure.getAttribute("aria-expanded") === "true";
+        disclosure.setAttribute("aria-expanded", String(!expanded));
+        details.classList.toggle("open", !expanded);
+      });
+    </script>
+  </body>
+</html>

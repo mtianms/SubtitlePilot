@@ -49,7 +49,7 @@
 
     // Method 2: Try __dirname fallback
     if (!extPath && typeof __dirname !== "undefined") {
-      extPath = path.dirname(__dirname);
+      extPath = path.resolve(__dirname, "../..");
     }
 
     console.debug("[AutoCaption] Extension Path:", extPath);
@@ -75,8 +75,8 @@
     // Try Loading Strategy 2: Relative Path (Standard Node)
     if (!apiLoaded) {
       try {
-        // Assuming main.js is in /js/ and api is in /lib/
-        DirectAPI = require("../lib/api");
+        // Assuming main.js is in /client/js/ and api is in /lib/
+        DirectAPI = require("../../lib/api");
         if (DirectAPI.init && extPath) DirectAPI.init(extPath);
         apiLoaded = true;
         console.debug("[AutoCaption] DirectAPI loaded via relative path");
@@ -151,10 +151,13 @@
       capitalizeSentences: false,
     },
     gpuAvailable: false,
+    cudaAvailable: false,
     gpuAvailabilityKnown: false,
     gpuLogged: false,
     settingsLoaded: false,
     isExporting: false,
+    cancelRequested: false,
+    controlsDisabled: false,
     lastProgress: { percent: -1, message: "" },
   };
 
@@ -185,9 +188,6 @@
     formatterRemovePeriodsToggle: document.getElementById(
       "formatter-remove-periods-toggle",
     ),
-    formatterRemoveCommasToggle: document.getElementById(
-      "formatter-remove-commas-toggle",
-    ),
     formatterTrimWhitespaceToggle: document.getElementById(
       "formatter-trim-whitespace-toggle",
     ),
@@ -216,6 +216,7 @@
     deviceAutoLabel: document.getElementById("device-auto-label"),
     transcribeBtn: document.getElementById("transcribe-btn"),
     cancelBtn: document.getElementById("cancel-btn"),
+    progressStatus: document.getElementById("progress-status"),
 
     // Log
     logContainer: document.getElementById("log-container"),
@@ -223,6 +224,9 @@
     maxWordsValue: document.getElementById("max-words-value"),
     clearLogBtn: document.getElementById("clear-log-btn"),
   };
+
+  let activeConfirmCancel = null;
+  let settingsReturnFocus = null;
 
   // ========================================================================
   // Logging
@@ -328,7 +332,7 @@
     }
     return {
       removePeriods: options.removePeriods !== false,
-      removeTrailingCommas: options.removeTrailingCommas !== false,
+      removeTrailingCommas: true,
       trimWhitespace: options.trimWhitespace !== false,
       capitalizeSentences: options.capitalizeSentences === true,
     };
@@ -343,7 +347,6 @@
   function getFormatterOptionsFromUI() {
     return sanitizeFormatterOptions({
       removePeriods: elements.formatterRemovePeriodsToggle?.checked,
-      removeTrailingCommas: elements.formatterRemoveCommasToggle?.checked,
       trimWhitespace: elements.formatterTrimWhitespaceToggle?.checked,
       capitalizeSentences: elements.formatterCapitalizeToggle?.checked,
     });
@@ -355,10 +358,6 @@
 
     if (elements.formatterRemovePeriodsToggle) {
       elements.formatterRemovePeriodsToggle.checked = safeOptions.removePeriods;
-    }
-    if (elements.formatterRemoveCommasToggle) {
-      elements.formatterRemoveCommasToggle.checked =
-        safeOptions.removeTrailingCommas;
     }
     if (elements.formatterTrimWhitespaceToggle) {
       elements.formatterTrimWhitespaceToggle.checked =
@@ -372,6 +371,46 @@
 
   function toJsxString(value) {
     return JSON.stringify(String(value));
+  }
+
+  const EVAL_SCRIPT_TIMEOUT_MS = 30000;
+  const EXPORT_EVAL_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+
+  function isEvalScriptFailure(result) {
+    return (
+      result === "EvalScript error." ||
+      result === "undefined" ||
+      result === undefined ||
+      result === null
+    );
+  }
+
+  function evalScriptWithTimeout(
+    csInterface,
+    script,
+    timeoutMs = EVAL_SCRIPT_TIMEOUT_MS,
+  ) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`Premiere bridge timed out after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        callback(value);
+      };
+
+      try {
+        csInterface.evalScript(script, (result) => finish(resolve, result));
+      } catch (error) {
+        finish(reject, error);
+      }
+    });
   }
 
   function sanitizeFileName(name, fallback = "Sequence") {
@@ -395,6 +434,92 @@
   // Direct API Calls (No Server)
   // ========================================================================
 
+  function setDropdownOpen(dropdownEl, selectedEl, open) {
+    dropdownEl.classList.toggle("open", open);
+    selectedEl.setAttribute("aria-expanded", String(open));
+  }
+
+  function closeOtherDropdowns(activeDropdown) {
+    document.querySelectorAll(".custom-dropdown.open").forEach((dropdown) => {
+      if (dropdown === activeDropdown) return;
+      const selected = dropdown.querySelector(".dropdown-selected");
+      if (selected) setDropdownOpen(dropdown, selected, false);
+    });
+  }
+
+  function syncDropdownOptions(options, selectedOption = null) {
+    options.forEach((option) => {
+      option.setAttribute("role", "option");
+      option.setAttribute(
+        "aria-selected",
+        String(option === selectedOption || option.classList.contains("selected")),
+      );
+      option.tabIndex = -1;
+    });
+  }
+
+  function initDropdownKeyboard(dropdownEl, selectedEl, optionsEl, selectOption) {
+    const getVisibleOptions = () =>
+      Array.from(optionsEl.querySelectorAll(".dropdown-option")).filter(
+        (option) => option.style.display !== "none",
+      );
+
+    selectedEl.addEventListener("keydown", (event) => {
+      if (dropdownEl.classList.contains("disabled")) return;
+
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        closeOtherDropdowns(dropdownEl);
+        setDropdownOpen(
+          dropdownEl,
+          selectedEl,
+          !dropdownEl.classList.contains("open"),
+        );
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        closeOtherDropdowns(dropdownEl);
+        setDropdownOpen(dropdownEl, selectedEl, true);
+        const options = getVisibleOptions();
+        const selected = options.find((option) => option.classList.contains("selected"));
+        const index = selected ? options.indexOf(selected) : 0;
+        const nextIndex = event.key === "ArrowDown"
+          ? Math.min(index + 1, options.length - 1)
+          : Math.max(index - 1, 0);
+        if (options[nextIndex]) options[nextIndex].focus();
+      } else if (event.key === "Escape") {
+        event.stopPropagation();
+        setDropdownOpen(dropdownEl, selectedEl, false);
+      }
+    });
+
+    optionsEl.querySelectorAll(".dropdown-option").forEach((option) => {
+      option.addEventListener("keydown", (event) => {
+        const options = getVisibleOptions();
+        const index = options.indexOf(option);
+        if (index < 0) return;
+
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const nextIndex = event.key === "ArrowDown"
+            ? Math.min(index + 1, options.length - 1)
+            : Math.max(index - 1, 0);
+          if (options[nextIndex]) options[nextIndex].focus();
+        } else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          options[event.key === "Home" ? 0 : options.length - 1]?.focus();
+        } else if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          selectOption(option);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          setDropdownOpen(dropdownEl, selectedEl, false);
+          selectedEl.focus();
+        }
+      });
+    });
+  }
+
   /**
    * Updates the model dropdown UI to reflect the currently selected model.
    * Toggles the 'selected' class on dropdown options based on modelSelect value.
@@ -413,6 +538,10 @@
         // Mark selected
         opt.classList.toggle("selected", modelName === currentValue);
       });
+      syncDropdownOptions(
+        options,
+        Array.from(options).find((opt) => opt.dataset.value === currentValue),
+      );
     } catch (e) {
       // Ignore errors
     }
@@ -432,48 +561,68 @@
     )
       return;
 
+    const options = elements.modelOptions.querySelectorAll(".dropdown-option");
+
+    syncDropdownOptions(
+      options,
+      Array.from(options).find((opt) => opt.classList.contains("selected")),
+    );
+
+    const selectModel = (opt) => {
+      const value = opt.dataset.value;
+      const name = opt.querySelector(".option-name").textContent;
+      const size = opt.querySelector(".option-size").textContent;
+
+      // Update hidden input
+      elements.modelSelect.value = value;
+      state.selectedModel = value;
+      saveSetting("model", value);
+
+      // Update selected display
+      elements.modelSelected.querySelector(".selected-name").textContent =
+        name;
+      elements.modelSelected.querySelector(".selected-size").textContent =
+        size;
+
+      // Update selection state
+      options.forEach((o) => {
+        o.classList.toggle("selected", o === opt);
+        o.setAttribute("aria-selected", String(o === opt));
+      });
+
+      setDropdownOpen(elements.modelDropdown, elements.modelSelected, false);
+      elements.modelSelected.focus();
+      logVerbose(`Model: ${name}`);
+    };
+
     // Toggle dropdown on click
     elements.modelSelected.addEventListener("click", () => {
       if (elements.modelDropdown.classList.contains("disabled")) return;
-      elements.modelDropdown.classList.toggle("open");
+      closeOtherDropdowns(elements.modelDropdown);
+      setDropdownOpen(
+        elements.modelDropdown,
+        elements.modelSelected,
+        !elements.modelDropdown.classList.contains("open"),
+      );
     });
 
     // Close dropdown when clicking outside
     document.addEventListener("click", (e) => {
       if (!elements.modelDropdown.contains(e.target)) {
-        elements.modelDropdown.classList.remove("open");
+        setDropdownOpen(elements.modelDropdown, elements.modelSelected, false);
       }
     });
 
     // Handle option selection
-    const options = elements.modelOptions.querySelectorAll(".dropdown-option");
     options.forEach((opt) => {
-      opt.addEventListener("click", () => {
-        const value = opt.dataset.value;
-        const name = opt.querySelector(".option-name").textContent;
-        const size = opt.querySelector(".option-size").textContent;
-
-        // Update hidden input
-        elements.modelSelect.value = value;
-        state.selectedModel = value;
-        saveSetting("model", value);
-
-        // Update selected display
-        elements.modelSelected.querySelector(".selected-name").textContent =
-          name;
-        elements.modelSelected.querySelector(".selected-size").textContent =
-          size;
-
-        // Update selection state
-        options.forEach((o) => o.classList.remove("selected"));
-        opt.classList.add("selected");
-
-        // Close dropdown
-        elements.modelDropdown.classList.remove("open");
-
-        logVerbose(`Model: ${name}`);
-      });
+      opt.addEventListener("click", () => selectModel(opt));
     });
+    initDropdownKeyboard(
+      elements.modelDropdown,
+      elements.modelSelected,
+      elements.modelOptions,
+      selectModel,
+    );
   }
 
   /**
@@ -500,6 +649,43 @@
   ) {
     if (!dropdownEl || !selectedEl || !optionsEl) return;
 
+    const options = optionsEl.querySelectorAll(".dropdown-option");
+    syncDropdownOptions(
+      options,
+      Array.from(options).find((opt) => opt.classList.contains("selected")),
+    );
+
+    const selectOption = (opt) => {
+      // Don't allow selection if dropdown is disabled
+      if (
+        dropdownEl.classList.contains("disabled") ||
+        selectedEl.classList.contains("disabled")
+      ) {
+        return;
+      }
+
+      const value = opt.dataset.value;
+      const text = opt.textContent.trim();
+
+      // Update hidden input
+      hiddenInput.value = value;
+      state[stateKey] = value;
+      saveSetting(settingKey, value);
+
+      // Update selected display
+      selectedEl.querySelector(".selected-name").textContent = text;
+
+      // Update selection state
+      options.forEach((o) => {
+        o.classList.toggle("selected", o === opt);
+        o.setAttribute("aria-selected", String(o === opt));
+      });
+
+      setDropdownOpen(dropdownEl, selectedEl, false);
+      selectedEl.focus();
+      logVerbose(`${logLabel}: ${text}`);
+    };
+
     // Toggle dropdown on click
     selectedEl.addEventListener("click", (e) => {
       // Check both dropdown and selected element for disabled state
@@ -512,21 +698,22 @@
         return;
       }
       // Close other dropdowns first
-      document.querySelectorAll(".custom-dropdown.open").forEach((d) => {
-        if (d !== dropdownEl) d.classList.remove("open");
-      });
-      dropdownEl.classList.toggle("open");
+      closeOtherDropdowns(dropdownEl);
+      setDropdownOpen(
+        dropdownEl,
+        selectedEl,
+        !dropdownEl.classList.contains("open"),
+      );
     });
 
     // Close dropdown when clicking outside
     document.addEventListener("click", (e) => {
       if (!dropdownEl.contains(e.target)) {
-        dropdownEl.classList.remove("open");
+        setDropdownOpen(dropdownEl, selectedEl, false);
       }
     });
 
     // Handle option selection
-    const options = optionsEl.querySelectorAll(".dropdown-option");
     options.forEach((opt) => {
       opt.addEventListener("click", (e) => {
         // Don't allow selection if dropdown is disabled
@@ -538,28 +725,10 @@
           e.preventDefault();
           return;
         }
-
-        const value = opt.dataset.value;
-        const text = opt.textContent;
-
-        // Update hidden input
-        hiddenInput.value = value;
-        state[stateKey] = value;
-        saveSetting(settingKey, value);
-
-        // Update selected display
-        selectedEl.querySelector(".selected-name").textContent = text;
-
-        // Update selection state
-        options.forEach((o) => o.classList.remove("selected"));
-        opt.classList.add("selected");
-
-        // Close dropdown
-        dropdownEl.classList.remove("open");
-
-        logVerbose(`${logLabel}: ${text}`);
+        selectOption(opt);
       });
     });
+    initDropdownKeyboard(dropdownEl, selectedEl, optionsEl, selectOption);
   }
 
   /**
@@ -608,7 +777,10 @@
     buttons.forEach((btn) => {
       btn.addEventListener("click", () => {
         // Don't process if selector is disabled
-        if (elements.deviceSelector.classList.contains("disabled")) return;
+        if (
+          elements.deviceSelector.classList.contains("disabled") ||
+          btn.disabled
+        ) return;
 
         const value = btn.dataset.value;
 
@@ -618,8 +790,11 @@
         saveSetting("device", value);
 
         // Update button states
-        buttons.forEach((b) => b.classList.remove("selected"));
-        btn.classList.add("selected");
+        buttons.forEach((b) => {
+          const selected = b === btn;
+          b.classList.toggle("selected", selected);
+          b.setAttribute("aria-pressed", String(selected));
+        });
 
         logVerbose(`Device: ${value.toUpperCase()}`);
       });
@@ -636,14 +811,20 @@
     if (!elements.deviceSelector) return;
     const buttons = elements.deviceSelector.querySelectorAll(".device-btn");
     buttons.forEach((btn) => {
-      btn.classList.toggle("selected", btn.dataset.value === state.selectedDevice);
+      const selected = btn.dataset.value === state.selectedDevice;
+      btn.classList.toggle("selected", selected);
+      btn.setAttribute("aria-pressed", String(selected));
     });
     if (elements.deviceSelect) elements.deviceSelect.value = state.selectedDevice;
   }
 
   function getEffectiveDevice() {
     if (!state.manualDeviceEnabled || state.selectedDevice === "auto") return "auto";
-    if (state.selectedDevice === "gpu" && state.gpuAvailabilityKnown && !state.gpuAvailable) {
+    if (
+      state.selectedDevice === "gpu" &&
+      state.gpuAvailabilityKnown &&
+      (!state.gpuAvailable || !state.cudaAvailable)
+    ) {
       return "cpu";
     }
     return state.selectedDevice;
@@ -653,13 +834,22 @@
     if (!elements.deviceSelector) return;
 
     if (state.manualDeviceEnabled) {
-      elements.deviceSelector.classList.remove("disabled");
+      elements.deviceSelector.classList.toggle("disabled", state.controlsDisabled);
       elements.deviceSelector.classList.remove("hidden");
       if (elements.deviceAutoLabel)
         elements.deviceAutoLabel.classList.add("hidden");
 
-      if (state.selectedDevice === "auto") {
-        state.selectedDevice = state.gpuAvailabilityKnown && !state.gpuAvailable ? "cpu" : "gpu";
+      if (state.selectedDevice === "auto" && state.gpuAvailabilityKnown) {
+        state.selectedDevice =
+          state.gpuAvailable && state.cudaAvailable
+            ? "gpu"
+            : "cpu";
+      } else if (
+        state.selectedDevice === "gpu" &&
+        state.gpuAvailabilityKnown &&
+        (!state.gpuAvailable || !state.cudaAvailable)
+      ) {
+        state.selectedDevice = "cpu";
       }
     } else {
       elements.deviceSelector.classList.add("disabled");
@@ -669,6 +859,10 @@
       state.selectedDevice = "auto";
     }
 
+    elements.deviceSelector.setAttribute(
+      "aria-disabled",
+      String(!state.manualDeviceEnabled || state.controlsDisabled),
+    );
     updateGpuAvailabilityUI();
     applyDeviceSelectionToUI();
   }
@@ -682,13 +876,21 @@
   function updateGpuAvailabilityUI() {
     if (!elements.deviceSelector) return;
     const gpuBtn = elements.deviceSelector.querySelector('[data-value="gpu"]');
+    const gpuUnavailable =
+      state.gpuAvailabilityKnown &&
+      (!state.gpuAvailable || !state.cudaAvailable);
+    const buttons = elements.deviceSelector.querySelectorAll(".device-btn");
+    buttons.forEach((btn) => {
+      btn.disabled =
+        state.controlsDisabled ||
+        !state.manualDeviceEnabled ||
+        (btn.dataset.value === "gpu" && gpuUnavailable);
+    });
     if (gpuBtn) {
-      if (state.gpuAvailabilityKnown && !state.gpuAvailable) {
-        gpuBtn.disabled = true;
+      if (gpuUnavailable) {
         gpuBtn.classList.add("disabled");
-        gpuBtn.title = "No NVIDIA GPU detected";
+        gpuBtn.title = "No usable NVIDIA CUDA runtime detected";
       } else {
-        gpuBtn.disabled = false;
         gpuBtn.classList.remove("disabled");
         gpuBtn.title = "";
       }
@@ -708,8 +910,9 @@
     const dropdown = document.getElementById(dropdownId);
     const searchInput = document.getElementById(searchInputId);
     const optionsContainer = document.getElementById(optionsContainerId);
+    const selectedEl = dropdown?.querySelector(".dropdown-selected");
 
-    if (!dropdown || !searchInput || !optionsContainer) return;
+    if (!dropdown || !selectedEl || !searchInput || !optionsContainer) return;
 
     // Get all options (excluding the search input container)
     const getAllOptions = () =>
@@ -759,12 +962,9 @@
       mutations.forEach((mutation) => {
         if (mutation.attributeName === "class") {
           if (dropdown.classList.contains("open")) {
-            // Dropdown opened - focus search and clear previous search
-            setTimeout(() => {
-              searchInput.value = "";
-              searchInput.dispatchEvent(new Event("input")); // Reset filter
-              searchInput.focus();
-            }, 50);
+            // Dropdown opened - clear the previous search without stealing focus.
+            searchInput.value = "";
+            searchInput.dispatchEvent(new Event("input"));
           }
         }
       });
@@ -774,10 +974,22 @@
     // Handle keyboard navigation
     searchInput.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        dropdown.classList.remove("open");
+        e.stopPropagation();
+        setDropdownOpen(dropdown, selectedEl, false);
         searchInput.value = "";
         searchInput.dispatchEvent(new Event("input"));
+        selectedEl.focus();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const visibleOptions = Array.from(getAllOptions()).filter(
+          (opt) => opt.style.display !== "none",
+        );
+        const target = e.key === "ArrowDown"
+          ? visibleOptions[0]
+          : visibleOptions[visibleOptions.length - 1];
+        if (target) target.focus();
       } else if (e.key === "Enter") {
+        e.preventDefault();
         // Select first visible option
         const visibleOptions = Array.from(getAllOptions()).filter(
           (opt) => opt.style.display !== "none",
@@ -854,24 +1066,23 @@
   function updateUI(ready, statusData = null) {
     // Update indicator and status text
     if (ready) {
+      const setupReady = !statusData?.setup || statusData.setup.isComplete;
       elements.serverIndicator.className = "indicator online";
-      elements.serverStatusText.textContent = "Ready";
+      elements.serverStatusText.textContent = setupReady
+        ? "Ready"
+        : "Setup required";
       elements.serverStatusText.className = "status-text online";
 
       // Enable controls ONLY if not busy
       if (!state.currentJobId && !state.setupInProgress && !state.isExporting) {
-        if (elements.modelDropdown)
-          elements.modelDropdown.classList.remove("disabled");
-        if (elements.languageDropdown)
-          elements.languageDropdown.classList.remove("disabled");
-        if (elements.deviceSelector)
-          elements.deviceSelector.classList.remove("disabled");
-        elements.transcribeBtn.disabled = false;
+        setControlsDisabled(false);
+        elements.transcribeBtn.disabled = !setupReady;
       }
 
       // Log GPU status only once and update device selector
       if (statusData && statusData.gpu) {
         state.gpuAvailable = statusData.gpu.available;
+        state.cudaAvailable = Boolean(statusData.setup?.cudaAvailable);
         state.gpuAvailabilityKnown = true;
         updateDeviceSelectorState();
 
@@ -891,12 +1102,7 @@
       elements.serverStatusText.className = "status-text offline";
 
       // Disable controls
-      if (elements.modelDropdown)
-        elements.modelDropdown.classList.add("disabled");
-      if (elements.languageDropdown)
-        elements.languageDropdown.classList.add("disabled");
-      if (elements.deviceSelector)
-        elements.deviceSelector.classList.add("disabled");
+      setControlsDisabled(true);
       elements.transcribeBtn.disabled = true;
     }
   }
@@ -904,6 +1110,26 @@
   // ========================================================================
   // Setup & Installation
   // ========================================================================
+
+  function setControlsDisabled(disabled) {
+    state.controlsDisabled = disabled;
+    if (elements.deleteModelsBtn) elements.deleteModelsBtn.disabled = disabled;
+
+    [elements.modelDropdown, elements.languageDropdown].forEach((dropdown) => {
+      if (!dropdown) return;
+      dropdown.classList.toggle("disabled", disabled);
+      const selected = dropdown.querySelector(".dropdown-selected");
+      if (selected) {
+        selected.setAttribute("aria-disabled", String(disabled));
+        if (disabled) setDropdownOpen(dropdown, selected, false);
+      }
+    });
+    if (elements.deviceSelector) {
+      elements.deviceSelector.classList.toggle("disabled", disabled);
+      elements.deviceSelector.setAttribute("aria-disabled", String(disabled));
+      updateDeviceSelectorState();
+    }
+  }
 
   /**
    * Sets the transcribe button state and manages related UI elements.
@@ -915,23 +1141,6 @@
    */
   function setButtonState(btnState, text = null) {
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
-
-    // Helper to set disabled state for other controls
-    const setControlsDisabled = (disabled) => {
-      if (elements.deleteModelsBtn)
-        elements.deleteModelsBtn.disabled = disabled;
-
-      // Also disable selects during processing
-      if (elements.modelDropdown) {
-        elements.modelDropdown.classList.toggle("disabled", disabled);
-      }
-      if (elements.languageDropdown) {
-        elements.languageDropdown.classList.toggle("disabled", disabled);
-      }
-      if (elements.deviceSelector) {
-        elements.deviceSelector.classList.toggle("disabled", disabled);
-      }
-    };
 
     switch (btnState) {
       case "installing":
@@ -959,8 +1168,14 @@
         elements.transcribeBtn.disabled = true;
         elements.transcribeBtn.classList.remove("loading");
         if (btnText) btnText.textContent = text || "Transcribe Sequence";
+        elements.cancelBtn.classList.add("hidden");
         setControlsDisabled(true);
         break;
+    }
+
+    if (elements.progressStatus) {
+      elements.progressStatus.textContent =
+        btnState === "ready" ? "" : text || btnText?.textContent || "";
     }
   }
 
@@ -987,14 +1202,21 @@
         (message) => logVerbose(message),
       );
 
-      state.setupComplete = true;
-      log("Setup complete!", "success");
+      if (state.cancelRequested) {
+        log("Setup cancelled", "warning");
+      } else {
+        state.setupComplete = true;
+        log("Setup complete!", "success");
+      }
     } catch (error) {
-      log("Setup failed", "error");
+      if (!state.cancelRequested) log("Setup failed", "error");
       logVerbose(error.message);
     } finally {
       state.setupInProgress = false;
-      setButtonState(state.apiReady ? "ready" : "disabled");
+      setButtonState(
+        state.apiReady && state.setupComplete ? "ready" : "disabled",
+        state.setupComplete ? null : "Setup required",
+      );
     }
   }
 
@@ -1026,6 +1248,10 @@
 
   function updateProgressUI(percent, message, meta = null) {
     const displayMessage = getProgressDisplayMessage(message, meta);
+
+    if (elements.progressStatus) {
+      elements.progressStatus.textContent = displayMessage;
+    }
 
     // Update transcribe button with progress
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
@@ -1059,85 +1285,120 @@
    * @returns {Promise<void>}
    */
   async function startTranscription() {
-    // Immediately disable button to prevent double-clicks
-    elements.transcribeBtn.disabled = true;
-
+    if (state.currentJobId || state.isExporting) return;
     if (!state.apiReady || !DirectAPI) {
       log("Plugin not ready", "error");
-      setButtonState("ready");
+      setButtonState("disabled", "Plugin not ready");
+      return;
+    }
+    if (state.setupInProgress) {
+      log("Setup is in progress. Please wait...", "warning");
       return;
     }
 
-    // Prevent duplicate calls while setup is running
-    if (state.setupInProgress) {
-      log("Setup is in progress. Please wait...", "warning");
-      return; // Button stays disabled
-    }
+    state.cancelRequested = false;
+    setButtonState("transcribing", "Preparing...");
 
-    // Check if setup is needed first
-    if (!state.setupComplete) {
-      log("Setup required. Downloading dependencies...", "info");
-      await runSetup();
+    let pendingAudioPath = null;
 
+    try {
       if (!state.setupComplete) {
-        log("Setup failed. Cannot transcribe.", "error");
+        log("Setup required. Verifying dependencies...", "info");
+        await runSetup();
+        if (state.cancelRequested) {
+          throw new Error("Transcription cancelled");
+        }
+        if (!state.setupComplete) {
+          throw new Error("Setup failed. Cannot transcribe.");
+        }
+      }
+
+      const status = DirectAPI.getStatus();
+      if (status.activeJobs && status.activeJobs.length > 0) {
+        log("A transcription is already running. Please wait.", "warning");
         return;
       }
+
+      const csInterface = new CSInterface();
+      const sequenceContextResult = await evalScriptWithTimeout(
+        csInterface,
+        '(function(){var s=app.project && app.project.activeSequence; return JSON.stringify(s ? {success:true,projectPath:app.project.path ? String(app.project.path) : "",sequenceId:s.sequenceID !== undefined ? String(s.sequenceID) : "",sequenceName:s.name ? String(s.name) : ""} : {success:false,message:"No active sequence"});})()',
+        15000,
+      );
+      if (state.cancelRequested) {
+        throw new Error("Transcription cancelled");
+      }
+      if (isEvalScriptFailure(sequenceContextResult)) {
+        throw new Error("Premiere bridge failed while reading the active sequence.");
+      }
+      let sequenceContext;
+      try {
+        sequenceContext = JSON.parse(sequenceContextResult || "{}");
+      } catch (error) {
+        throw new Error("Premiere returned an invalid active sequence context.");
+      }
+      if (!sequenceContext.success || !sequenceContext.sequenceName) {
+        throw new Error("No active sequence found. Please open a sequence.");
+      }
+      if (!sequenceContext.sequenceId) {
+        throw new Error("Premiere did not provide a stable sequence ID. Please update Premiere Pro.");
+      }
+      const sequenceName = sequenceContext.sequenceName;
+
+      log(`Transcribing: ${sequenceName}`, "info");
+
+      const projectPath = sequenceContext.projectPath;
+      if (!projectPath) {
+        throw new Error("Please save your project first.");
+      }
+
+      state.isExporting = true;
+      setButtonState("disabled", "Exporting Audio...");
+      const exportResult = await exportSequenceAudio(
+        projectPath,
+        sequenceName,
+        sequenceContext.sequenceId,
+      );
+      pendingAudioPath = exportResult && exportResult.audioPath;
+      const audioPath =
+        typeof exportResult === "string"
+          ? exportResult
+          : exportResult && exportResult.audioPath;
+
+      if (!audioPath || !exportResult || typeof exportResult !== "object" || !exportResult.success) {
+        throw new Error("Failed to export audio from sequence.");
+      }
+      if (state.cancelRequested) {
+        throw new Error("Transcription cancelled");
+      }
+
+      await runTranscription(audioPath, projectPath, sequenceName, {
+        maxSubtitleEndTime:
+          exportResult && typeof exportResult === "object"
+            ? exportResult.timelineDurationSeconds
+            : null,
+        timelineInPointSeconds:
+          exportResult && typeof exportResult === "object"
+            ? exportResult.timelineInPointSeconds
+            : 0,
+      }, sequenceContext);
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      if (!message.toLowerCase().includes("cancelled")) {
+        log("Transcription failed", "error");
+        logVerbose(message);
+      }
+    } finally {
+      cleanupTemporaryAudio(pendingAudioPath);
+      state.cancelRequested = false;
+      state.isExporting = false;
+      if (!state.currentJobId && !state.setupInProgress) {
+        setButtonState(
+          state.apiReady && state.setupComplete ? "ready" : "disabled",
+          state.setupComplete ? null : "Setup required",
+        );
+      }
     }
-
-    // Get active sequence from Premiere Pro
-    const csInterface = new CSInterface();
-
-    csInterface.evalScript(
-      'app.project.activeSequence ? app.project.activeSequence.name : ""',
-      async (sequenceName) => {
-        if (!sequenceName) {
-          log("No active sequence found. Please open a sequence.", "error");
-          setButtonState("ready");
-          return;
-        }
-
-        log(`Transcribing: ${sequenceName}`, "info");
-
-        // Get project path for output
-        csInterface.evalScript("app.project.path", async (projectPath) => {
-          if (!projectPath) {
-            log("Please save your project first.", "error");
-            setButtonState("ready");
-            return;
-          }
-
-          // Export audio from sequence first
-          state.isExporting = true;
-          setButtonState("disabled", "Exporting Audio...");
-
-          const exportResult = await exportSequenceAudio(
-            projectPath,
-            sequenceName,
-          );
-          const audioPath =
-            typeof exportResult === "string"
-              ? exportResult
-              : exportResult && exportResult.audioPath;
-
-          state.isExporting = false;
-
-          if (!audioPath) {
-            log("Failed to export audio from sequence", "error");
-            setButtonState("ready");
-            return;
-          }
-
-          // Start transcription
-          await runTranscription(audioPath, projectPath, sequenceName, {
-            maxSubtitleEndTime:
-              exportResult && typeof exportResult === "object"
-                ? exportResult.timelineDurationSeconds
-                : null,
-          });
-        });
-      },
-    );
   }
 
   /**
@@ -1147,99 +1408,82 @@
   let jsxLoadAttempted = false;
 
   async function ensureJSXLoaded() {
-    return new Promise((resolve) => {
-      const csInterface = new CSInterface();
-      const extPath = getExtensionRootPath();
-      const path = require("path");
-      const jsxPath = path.join(extPath, "jsx", "premiere.jsx");
+    const csInterface = new CSInterface();
+    const extPath = getExtensionRootPath();
+    if (!extPath) {
+      log("Could not find the extension path", "error");
+      return false;
+    }
 
-      // Convert to forward slashes for ExtendScript
-      const escapedPath = jsxPath.replace(/\\/g, "/");
-
-      // Always try to load/reload the JSX on first call per session
-      // This ensures it's loaded even if the check is unreliable
-      if (!jsxLoadAttempted) {
-        jsxLoadAttempted = true;
-        logVerbose("Loading ExtendScript...");
-        logVerbose(`JSX path: ${escapedPath}`);
-
-        // Use $.evalFile with try-catch in ExtendScript
-        const loadScript = `
-                    (function() {
-                        try {
-                            $.evalFile(${toJsxString(escapedPath)});
-                            return typeof $._PPP_ !== 'undefined' ? 'OK' : 'LOADED_BUT_NO_PPP';
-                        } catch(e) {
-                            return 'ERROR:' + e.toString();
-                        }
-                    })()
-                `;
-
-        csInterface.evalScript(loadScript, (result) => {
-          logVerbose(`JSX load result: ${result}`);
-
-          if (result === "OK") {
-            logVerbose("ExtendScript loaded");
-            resolve(true);
-          } else if (result === "LOADED_BUT_NO_PPP") {
-            log("Script loading issue", "warning");
-            logVerbose("JSX loaded but $._PPP_ not defined");
-            resolve(false);
-          } else if (result && result.startsWith("ERROR:")) {
-            log("Script loading failed", "error");
-            logVerbose(`JSX error: ${result.substring(6)}`);
-            resolve(false);
-          } else if (
-            result === "EvalScript error." ||
-            (typeof result === "string" && result.includes("error"))
-          ) {
-            // JSX load had issues but we use inline scripts anyway
-            logVerbose(
-              "JSX load result unclear, but inline export will still work",
-            );
-            resolve(true);
-          } else {
-            // Unknown result - assume it might have worked, verify
-            csInterface.evalScript(
-              'typeof $._PPP_ !== "undefined" ? "OK" : "NO"',
-              (verifyResult) => {
-                if (verifyResult === "OK") {
-                  logVerbose("ExtendScript verified");
-                  resolve(true);
-                } else {
-                  logVerbose(`JSX verification: ${verifyResult}`);
-                  resolve(false);
-                }
-              },
-            );
-          }
-        });
-      } else {
-        // Already attempted - just verify it's still loaded
-        csInterface.evalScript(
-          'typeof $._PPP_ !== "undefined" ? "OK" : "NO"',
-          (result) => {
-            if (result === "OK") {
-              logVerbose("JSX still loaded");
-              resolve(true);
-            } else {
-              // Try to reload
-              logVerbose("JSX needs reload...");
-              jsxLoadAttempted = false;
-              ensureJSXLoaded().then(resolve);
-            }
-          },
+    const path = require("path");
+    const jsxPath = path.join(extPath, "host", "jsx", "premiere.jsx");
+    const escapedPath = jsxPath.replace(/\\/g, "/");
+    const verify = async () => {
+      try {
+        return (
+          (await evalScriptWithTimeout(
+            csInterface,
+            'typeof $._PPP_ !== "undefined" ? "OK" : "NO"',
+          )) === "OK"
         );
+      } catch (error) {
+        logVerbose(`JSX verification failed: ${error.message}`);
+        return false;
       }
-    });
+    };
+
+    if (jsxLoadAttempted && (await verify())) {
+      logVerbose("ExtendScript still loaded");
+      return true;
+    }
+
+    jsxLoadAttempted = true;
+    logVerbose("Loading ExtendScript...");
+    logVerbose(`JSX path: ${escapedPath}`);
+    const loadScript = `
+      (function() {
+        try {
+          $.evalFile(${toJsxString(escapedPath)});
+          return typeof $._PPP_ !== 'undefined' ? 'OK' : 'LOADED_BUT_NO_PPP';
+        } catch(e) {
+          return 'ERROR:' + e.toString();
+        }
+      })()
+    `;
+
+    try {
+      const result = await evalScriptWithTimeout(csInterface, loadScript);
+      logVerbose(`JSX load result: ${result}`);
+      if (result === "OK" || (await verify())) {
+        logVerbose("ExtendScript loaded");
+        return true;
+      }
+      if (result && result.startsWith("ERROR:")) {
+        log("Script loading failed", "error");
+        logVerbose(`JSX error: ${result.substring(6)}`);
+      } else if (isEvalScriptFailure(result)) {
+        log("Script loading failed", "error");
+        logVerbose("Premiere returned an evalScript error");
+      } else {
+        log("Script loading issue", "warning");
+      }
+    } catch (error) {
+      log("Script loading failed", "error");
+      logVerbose(error.message);
+    }
+
+    jsxLoadAttempted = false;
+    return false;
   }
 
-  async function exportSequenceAudio(projectPath, sequenceName) {
+  async function exportSequenceAudio(projectPath, sequenceName, sequenceId) {
     const jsxLoaded = await ensureJSXLoaded();
     if (!jsxLoaded) {
       log("Premiere bridge failed to load", "error");
       return null;
     }
+
+    let outputWav = null;
 
     try {
       const csInterface = new CSInterface();
@@ -1266,66 +1510,50 @@
       }
 
       const safePresetArg = presetPath.replace(/\\/g, "/");
-      const outputWav =
-        tempDir.replace(/\\/g, "/") +
-        "/" +
-        sequenceName.replace(/[^a-zA-Z0-9_\-]/g, "_") +
-        "_audio.wav";
+      const exportToken = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const exportBaseName = sanitizeFileName(sequenceName).slice(0, 80);
+      outputWav = path.join(tempDir, `${exportBaseName}_${exportToken}_audio.wav`);
+      if (fs.existsSync(outputWav)) fs.unlinkSync(outputWav);
 
       logVerbose("Exporting audio from sequence...");
       logVerbose(`Using Preset: ${safePresetArg}`);
       logVerbose(`Output: ${outputWav}`);
 
-      return new Promise((resolve) => {
-        const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceName)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
+      const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceId)}, ${toJsxString(projectPath)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
+      let result;
+      try {
+        result = await evalScriptWithTimeout(csInterface, script, EXPORT_EVAL_TIMEOUT_MS);
+      } catch (error) {
+        logVerbose(`Export bridge failed: ${error.message}`);
+        result = "EvalScript error.";
+      }
 
-        csInterface.evalScript(script, (result) => {
-          try {
-            if (result === "EvalScript error." || result === "undefined") {
-              logVerbose("Export script returned error, checking file...");
-              waitForFileReady(outputWav, fs, 1500).then((stats) => {
-                if (stats) {
-                  logVerbose(
-                    `Export succeeded despite script error (${formatMB(stats.size)}MB)`,
-                  );
-                  resolve({
-                    audioPath: outputWav,
-                    timelineDurationSeconds: null,
-                    timelineInPointSeconds: 0,
-                    usedInOutRange: false,
-                  });
-                  return;
-                }
-                log("Audio export failed", "error");
-                resolve(null);
-              });
-              return;
-            }
+      if (isEvalScriptFailure(result)) {
+        logVerbose("Export script returned error, checking file...");
+        const stats = await waitForFileReady(outputWav, fs, 30 * 60 * 1000);
+        if (stats) {
+          logVerbose(
+            `Export succeeded despite script error (${formatMB(stats.size)}MB)`,
+          );
+          return {
+            success: true,
+            audioPath: outputWav,
+            timelineDurationSeconds: null,
+            timelineInPointSeconds: 0,
+            usedInOutRange: false,
+          };
+        }
+        log("Audio export failed", "error");
+        return { success: false, audioPath: outputWav };
+      }
 
-            handleExportResult(result, outputWav, fs, resolve);
-          } catch (e) {
-            logVerbose(`Export parse error: ${e.message}`);
-            logVerbose(`Raw result: ${result}`);
-            waitForFileReady(outputWav, fs, 1000).then((stats) => {
-              if (stats) {
-                logVerbose("File exists despite error");
-                resolve({
-                  audioPath: outputWav,
-                  timelineDurationSeconds: null,
-                  timelineInPointSeconds: 0,
-                  usedInOutRange: false,
-                });
-                return;
-              }
-              resolve(null);
-            });
-          }
-        });
-      });
+      return new Promise((resolve) =>
+        handleExportResult(result, outputWav, fs, resolve),
+      );
     } catch (e) {
       log("Export preparation failed", "error");
       logVerbose(e.message);
-      return null;
+      return { success: false, audioPath: outputWav };
     }
   }
   function formatMB(bytes) {
@@ -1336,9 +1564,31 @@
     try {
       if (!fs.existsSync(filePath)) return null;
       const stats = fs.statSync(filePath);
-      return stats.size > minBytes ? stats : null;
+      return stats.size > minBytes && isValidWavFile(filePath, fs, stats) ? stats : null;
     } catch (e) {
       return null;
+    }
+  }
+
+  function isValidWavFile(filePath, fs, stats) {
+    let fd = null;
+    try {
+      const header = Buffer.alloc(12);
+      fd = fs.openSync(filePath, "r");
+      if (fs.readSync(fd, header, 0, header.length, 0) !== header.length) {
+        return false;
+      }
+      if (header.toString("ascii", 0, 4) !== "RIFF" || header.toString("ascii", 8, 12) !== "WAVE") {
+        return false;
+      }
+      const riffSize = header.readUInt32LE(4);
+      return !riffSize || riffSize === 0xffffffff || riffSize + 8 === stats.size;
+    } catch (e) {
+      return false;
+    } finally {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch (e) { /* best effort */ }
+      }
     }
   }
 
@@ -1358,14 +1608,14 @@
             lastSize = stats.size;
           }
 
-          if (stableChecks >= 1) {
+           if (stableChecks >= 3) {
             resolve(stats);
             return;
           }
         }
 
         if (Date.now() - startedAt >= timeoutMs) {
-          resolve(stats);
+          resolve(null);
           return;
         }
 
@@ -1398,6 +1648,7 @@
         logVerbose(`Timeline in point: ${timelineInPointSeconds.toFixed(3)}s`);
       }
       resolve({
+        success: true,
         audioPath: outputWav,
         timelineDurationSeconds,
         timelineInPointSeconds,
@@ -1407,14 +1658,14 @@
     };
 
     // First check: EvalScript error but file might exist
-    if (result === "EvalScript error." || result === "undefined" || !result) {
+    if (isEvalScriptFailure(result) || !result) {
       logVerbose("Script returned error, checking if file exists anyway...");
-      waitForFileReady(outputWav, fs, 1000).then((stats) => {
+      waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
         if (resolveIfReady(stats)) {
           logVerbose("Export succeeded despite script error");
         } else {
           log("Audio export failed", "error");
-          resolve(null);
+          resolve({ success: false, audioPath: outputWav });
         }
       });
       return;
@@ -1426,39 +1677,32 @@
         logVerbose(`Export debug: ${data.debug.join(" | ")}`);
       }
       if (data.success) {
-        waitForFileReady(outputWav, fs, 500).then((stats) => {
+        waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
           if (resolveIfReady(stats, data)) {
             return;
           } else {
             log("Export file not created", "error");
-            resolve(null);
+            resolve({ success: false, audioPath: outputWav });
           }
         });
       } else {
-        // Even if script says failed, check if file exists
-        waitForFileReady(outputWav, fs, 1000).then((stats) => {
-          if (resolveIfReady(stats, data)) {
-            logVerbose("File exists despite script reporting failure");
-          } else {
-            log("Audio export failed", "error");
-            logVerbose(`Reason: ${data.message}`);
-            if (data.debug) {
-              logVerbose(`Debug info: ${data.debug.join(" | ")}`);
-            }
-            resolve(null);
-          }
-        });
+        log("Audio export failed", "error");
+        logVerbose(`Reason: ${data.message}`);
+        if (data.debug) {
+          logVerbose(`Debug info: ${data.debug.join(" | ")}`);
+        }
+        resolve({ success: false, audioPath: outputWav });
       }
     } catch (e) {
       // JSON parse error, but maybe file exists
       logVerbose(`Script result parse error: ${e.message}`);
-      waitForFileReady(outputWav, fs, 1000).then((stats) => {
+      waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
         if (resolveIfReady(stats)) {
           logVerbose("File exists despite parse error");
         } else {
           log("Audio export failed", "error");
           logVerbose(`Raw result: ${result}`);
-          resolve(null);
+          resolve({ success: false, audioPath: outputWav });
         }
       });
     }
@@ -1469,18 +1713,24 @@
     projectPath,
     sequenceName,
     exportMeta = {},
+    sequenceContext = null,
   ) {
+    const path = require("path");
+    const fs = require("fs");
+
+    try {
     // Update UI - show Transcribing state
     setButtonState("transcribing");
     state.lastProgress = { percent: -1, message: "" };
 
     // Get project directory from project path
-    const path = require("path");
-    const fs = require("fs");
     const normalizedPath = projectPath.replace(/\\/g, "/");
     const lastSlash = normalizedPath.lastIndexOf("/");
+    if (lastSlash <= 0) {
+      throw new Error("Invalid Premiere project path. Please save the project first.");
+    }
     const projectDir = normalizedPath.substring(0, lastSlash);
-    const outputDir = path.join(projectDir, "AutoCaption").replace(/\//g, "\\");
+    const outputDir = path.join(projectDir, "AutoCaption");
 
     // Ensure output directory exists
     if (!fs.existsSync(outputDir)) {
@@ -1500,12 +1750,11 @@
       outputPath = path.join(outputDir, outputFileName);
     }
 
-    try {
       state.currentJobId = "active";
 
       const result = await DirectAPI.transcribe(
         {
-          audioPath: audioPath.replace(/\//g, "\\"),
+           audioPath: audioPath,
           outputPath: outputPath,
           model: state.selectedModel,
           language: state.selectedLanguage,
@@ -1524,20 +1773,18 @@
         (message) => logVerbose(message),
       );
 
-      await handleTranscriptionComplete(result, exportMeta);
+      await handleTranscriptionComplete(result, exportMeta, sequenceContext);
     } catch (error) {
       // Don't log error if cancelled
-      if (!error.message.toLowerCase().includes("cancelled")) {
+      const message = error && error.message ? error.message : String(error);
+      if (!message.toLowerCase().includes("cancelled")) {
         log("Transcription failed", "error");
-        logVerbose(error.message);
+        logVerbose(message);
       }
     } finally {
       // Clean up temp audio file
       try {
-        if (audioPath && fs.existsSync(audioPath)) {
-          fs.unlinkSync(audioPath);
-          logVerbose("Temp audio file cleaned up");
-        }
+        cleanupTemporaryAudio(audioPath);
       } catch (e) {
         logVerbose(`Could not delete temp audio: ${e.message}`);
       }
@@ -1546,7 +1793,7 @@
     }
   }
 
-  async function handleTranscriptionComplete(result, exportMeta = {}) {
+  async function handleTranscriptionComplete(result, exportMeta = {}, sequenceContext = null) {
     updateModelDropdownIcons(null, "", true); // Update icons to show downloaded status
     log(
       `Done! Created ${result.subtitleCount} subtitles`,
@@ -1559,6 +1806,7 @@
       result.srtPath,
       state.saveSrtEnabled,
       exportMeta.timelineInPointSeconds,
+      sequenceContext,
     );
 
     if (!state.saveSrtEnabled) {
@@ -1586,8 +1834,22 @@
     }
   }
 
+  function cleanupTemporaryAudio(audioPath) {
+    if (!audioPath) return;
+    try {
+      const fs = require("fs");
+      if (fs.existsSync(audioPath)) {
+        fs.unlinkSync(audioPath);
+        logVerbose("Temp audio file cleaned up");
+      }
+    } catch (e) {
+      logVerbose(`Could not delete temp audio: ${e.message}`);
+    }
+  }
+
   function cancelTranscription() {
     try {
+      state.cancelRequested = true;
       if (DirectAPI) {
         DirectAPI.cancelTranscription();
       }
@@ -1597,17 +1859,22 @@
         state.setupInProgress = false;
       } else if (state.currentJobId) {
         log("Transcription cancelled", "warning");
+      } else if (state.isExporting) {
+        log("Export cancellation requested; waiting for Premiere to finish safely", "warning");
       }
     } catch (error) {
       log("Cancel failed", "error");
       logVerbose(error.message);
     }
-    resetTranscribeUI();
+    if (!state.isExporting && !state.currentJobId) resetTranscribeUI();
   }
 
   function resetTranscribeUI() {
     state.currentJobId = null;
-    setButtonState("ready");
+    setButtonState(
+      state.apiReady && state.setupComplete ? "ready" : "disabled",
+      state.setupComplete ? null : "Setup required",
+    );
   }
 
   // ========================================================================
@@ -1615,66 +1882,114 @@
   // SRT Import to Timeline
   // ========================================================================
 
-  function importSrtToTimeline(srtPath, saveSrtEnabled, startTimeSeconds = 0) {
+  async function importSrtToTimeline(srtPath, saveSrtEnabled, startTimeSeconds = 0, sequenceContext = null) {
     const csInterface = new CSInterface();
     const escapedPath = srtPath.replace(/\\/g, "/");
     const keepInBin = !!saveSrtEnabled;
     const safeStart = Number.isFinite(Number(startTimeSeconds))
       ? Number(startTimeSeconds)
       : 0;
-    const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.importSrtToTimeline) ? $._PPP_.importSrtToTimeline(${toJsxString(escapedPath)}, ${keepInBin ? "true" : "false"}, ${safeStart}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
+    const expectedSequenceId = sequenceContext && sequenceContext.sequenceId ? sequenceContext.sequenceId : "";
+    const expectedProjectPath = sequenceContext && sequenceContext.projectPath ? sequenceContext.projectPath : "";
+    const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.importSrtToTimeline) ? $._PPP_.importSrtToTimeline(${toJsxString(escapedPath)}, ${keepInBin ? "true" : "false"}, ${safeStart}, ${toJsxString(expectedSequenceId)}, ${toJsxString(expectedProjectPath)}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
 
-    return new Promise((resolve) => {
-      csInterface.evalScript(script, (result) => {
-        let data = null;
-        try {
-          data = JSON.parse(result || "{}");
-        } catch (e) {
-          logVerbose(`Import result parse error: ${e.message}`);
-          logVerbose(`Import result: ${result}`);
-          resolve({ success: false, mode: "unknown", result });
-          return;
-        }
+    let result;
+    try {
+      result = await evalScriptWithTimeout(csInterface, script);
+    } catch (error) {
+      log("Caption import bridge failed", "warning");
+      logVerbose(error.message);
+      return { success: false, mode: "unknown", result: "EvalScript error." };
+    }
 
-        if (data.success && data.mode === "track") {
-          log("Captions added to timeline!", "success");
-          if (!saveSrtEnabled && data.cleanupResult) {
-            logVerbose(`Premiere SRT item cleanup: ${data.cleanupResult}`);
-          }
-          resolve(data);
-        } else if (data.success && data.mode === "bin") {
-          const fallbackMessage = saveSrtEnabled
-            ? "SRT imported to AutoCaption bin. Could not auto-add to timeline."
-            : "SRT imported to Project panel for caption creation, but could not auto-add to timeline.";
-          log(fallbackMessage, "info");
-          resolve(data);
-        } else {
-          log(
-            "Import failed. SRT file was created but not added automatically.",
-            "warning",
-          );
-          logVerbose(`Import detail: ${data.message || result}`);
-          if (data.debug && data.debug.length) {
-            logVerbose(`Import debug: ${data.debug.join(" | ")}`);
-          }
-          resolve({ success: false, mode: "error", result, ...data });
-        }
-      });
-    });
+    if (isEvalScriptFailure(result)) {
+      log("Caption import bridge failed", "warning");
+      logVerbose(`Import result: ${result}`);
+      return { success: false, mode: "unknown", result };
+    }
+
+    let data;
+    try {
+      data = JSON.parse(result || "{}");
+    } catch (e) {
+      logVerbose(`Import result parse error: ${e.message}`);
+      logVerbose(`Import result: ${result}`);
+      return { success: false, mode: "unknown", result };
+    }
+
+    if (data.success && data.mode === "track") {
+      log("Captions added to timeline!", "success");
+      if (!saveSrtEnabled && data.cleanupResult) {
+        logVerbose(`Premiere SRT item cleanup: ${data.cleanupResult}`);
+      }
+      return data;
+    }
+    if (data.success && data.mode === "bin") {
+      const fallbackMessage = saveSrtEnabled
+        ? "SRT imported to AutoCaption bin. Could not auto-add to timeline."
+        : "SRT imported to Project panel for caption creation, but could not auto-add to timeline.";
+      log(fallbackMessage, "info");
+      return data;
+    }
+
+    log(
+      "Import failed. SRT file was created but not added automatically.",
+      "warning",
+    );
+    logVerbose(`Import detail: ${data.message || result}`);
+    if (data.debug && data.debug.length) {
+      logVerbose(`Import debug: ${data.debug.join(" | ")}`);
+    }
+    return { success: false, mode: "error", result, ...data };
   }
   // ========================================================================
   // Settings & Cleanup
   // ========================================================================
 
+  function getModalFocusable(modal) {
+    return Array.from(
+      modal.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((element) => !element.closest(".hidden"));
+  }
+
+  function trapModalFocus(modal, event) {
+    const focusable = getModalFocusable(modal);
+    if (!focusable.length) return;
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   function openSettings() {
+    settingsReturnFocus = document.activeElement;
     elements.settingsModal.classList.remove("hidden");
+    elements.settingsModal.setAttribute("aria-hidden", "false");
+    elements.settingsBtn.setAttribute("aria-expanded", "true");
     refreshModelUIs();
+    elements.closeModalBtn.focus();
   }
 
   function closeSettings() {
+    const wasOpen = !elements.settingsModal.classList.contains("hidden");
     elements.settingsModal.classList.add("hidden");
+    elements.settingsModal.setAttribute("aria-hidden", "true");
+    elements.settingsBtn.setAttribute("aria-expanded", "false");
     elements.uninstallStatus.classList.add("hidden");
     resetDiagnosticsUI();
+    if (wasOpen) {
+      const returnFocus = settingsReturnFocus || elements.settingsBtn;
+      settingsReturnFocus = null;
+      returnFocus.focus();
+    }
   }
 
   function resetDiagnosticsUI() {
@@ -1964,7 +2279,10 @@
       buttonElement.classList.add("deleting");
 
       if (DirectAPI) {
-        DirectAPI.deleteModel(modelKey);
+        const result = DirectAPI.deleteModel(modelKey);
+        if (!result || !result.success) {
+          throw new Error(result && result.message ? result.message : "Model is busy or not found");
+        }
       }
 
       // Animate removal
@@ -2032,6 +2350,7 @@
     // If loading, click means CANCEL
     if (btnElement.classList.contains("loading")) {
       btnElement.title = "Cancelling...";
+      btnElement.setAttribute("aria-label", `Cancelling ${modelKey} model download`);
       try {
         await DirectAPI.cancelModelDownload(modelKey);
         log(`Cancelling download for ${modelKey}...`, "info");
@@ -2063,6 +2382,7 @@
     btnElement.className = "option-btn loading";
     btnElement.textContent = "";
     btnElement.title = "Click to Cancel";
+    btnElement.setAttribute("aria-label", `Cancel ${modelKey} model download`);
 
     log(`Downloading ${modelKey} model...`, "info");
 
@@ -2070,6 +2390,10 @@
       await DirectAPI.downloadModel(modelKey, (percent) => {
         // Update tooltip with progress
         btnElement.title = `Downloading: ${percent}% (Click to Cancel)`;
+        btnElement.setAttribute(
+          "aria-label",
+          `Cancel ${modelKey} model download, ${percent}% complete`,
+        );
 
         // Update Main Button via Helper
         setButtonState("transcribing", `Downloading Model: ${percent}%`);
@@ -2100,6 +2424,7 @@
       btnElement.className = "option-btn download";
       btnElement.innerHTML = ICONS.download;
       btnElement.title = "Download Failed - Retry";
+      btnElement.setAttribute("aria-label", `Retry downloading ${modelKey} model`);
     } finally {
       // Restore Main UI using Helper
       setButtonState("ready"); // Resets text to "Transcribe Sequence" and hides Cancel btn
@@ -2145,13 +2470,19 @@
           indicator.className = "option-btn downloaded";
           indicator.innerHTML = ICONS.check;
           indicator.title = "Downloaded";
+          indicator.setAttribute("aria-hidden", "true");
           option.appendChild(indicator);
         } else {
           // Add download button for missing models
-          const downloadBtn = document.createElement("span");
+          const downloadBtn = document.createElement("button");
+          downloadBtn.type = "button";
           downloadBtn.className = "option-btn download";
           downloadBtn.innerHTML = ICONS.download; // Down arrow
           downloadBtn.title = "Click to download model";
+          downloadBtn.setAttribute(
+            "aria-label",
+            `Download ${option.querySelector(".option-name")?.textContent || value} model`,
+          );
 
           // Stop propagation to prevent selecting the option
           downloadBtn.onclick = (e) => {
@@ -2179,10 +2510,16 @@
    * if (confirmed) { deleteAll(); }
    */
   function showConfirmDialog(title, message) {
+    if (activeConfirmCancel) activeConfirmCancel();
+
     return new Promise((resolve) => {
+      const previousFocus = document.activeElement;
       elements.confirmTitle.textContent = title;
       elements.confirmMessage.textContent = message;
       elements.confirmDialog.classList.remove("hidden");
+      elements.confirmDialog.setAttribute("aria-hidden", "false");
+
+      let settled = false;
 
       const handleOk = () => {
         cleanup();
@@ -2195,13 +2532,22 @@
       };
 
       const cleanup = () => {
+        if (settled) return;
+        settled = true;
         elements.confirmDialog.classList.add("hidden");
+        elements.confirmDialog.setAttribute("aria-hidden", "true");
         elements.confirmOkBtn.removeEventListener("click", handleOk);
         elements.confirmCancelBtn.removeEventListener("click", handleCancel);
+        if (activeConfirmCancel === handleCancel) activeConfirmCancel = null;
+        if (previousFocus && typeof previousFocus.focus === "function") {
+          previousFocus.focus();
+        }
       };
 
+      activeConfirmCancel = handleCancel;
       elements.confirmOkBtn.addEventListener("click", handleOk);
       elements.confirmCancelBtn.addEventListener("click", handleCancel);
+      elements.confirmCancelBtn.focus();
     });
   }
 
@@ -2226,7 +2572,10 @@
       elements.uninstallStatus.classList.remove("hidden");
 
       if (DirectAPI) {
-        DirectAPI.cleanupModels();
+        const result = DirectAPI.cleanupModels();
+        if (!result || !result.success) {
+          throw new Error(result && result.message ? result.message : "Models are busy");
+        }
       }
 
       elements.uninstallStatus.textContent =
@@ -2261,10 +2610,15 @@
     let cleanedPath = path.replace(/^file:\/\/\//, "");
 
     // Decode URL encoding (%20 -> space, %28 -> (, etc.)
-    cleanedPath = decodeURIComponent(cleanedPath);
+    try {
+      cleanedPath = decodeURIComponent(cleanedPath);
+    } catch (e) {
+      logVerbose(`Path decoding skipped: ${e.message}`);
+    }
 
-    // Remove /index.html if present
+    // Remove the panel entry path if the CEP API fallback returns a file URL.
     cleanedPath = cleanedPath.replace(/\/index\.html$/i, "");
+    cleanedPath = cleanedPath.replace(/[\\/]client$/i, "");
 
     // Convert forward slashes to backslashes for Windows
     cleanedPath = cleanedPath.replace(/\//g, "\\");
@@ -2312,6 +2666,11 @@
     elements.settingsModal.addEventListener("click", (e) => {
       if (e.target === elements.settingsModal) closeSettings();
     });
+    elements.confirmDialog.addEventListener("click", (e) => {
+      if (e.target === elements.confirmDialog && activeConfirmCancel) {
+        activeConfirmCancel();
+      }
+    });
 
     // Settings actions
     if (elements.deleteModelsBtn) {
@@ -2349,7 +2708,6 @@
     }
     [
       elements.formatterRemovePeriodsToggle,
-      elements.formatterRemoveCommasToggle,
       elements.formatterTrimWhitespaceToggle,
       elements.formatterCapitalizeToggle,
     ].forEach((control) => {
@@ -2380,6 +2738,13 @@
     // Transcription
     elements.transcribeBtn.addEventListener("click", startTranscription);
     elements.cancelBtn.addEventListener("click", cancelTranscription);
+    window.addEventListener("beforeunload", () => {
+      try {
+        if (DirectAPI) DirectAPI.cancelTranscription();
+      } catch (error) {
+        console.debug("[AutoCaption] Cleanup on unload failed", error);
+      }
+    });
 
     // Clear Log Button
     if (elements.clearLogBtn) {
@@ -2391,8 +2756,19 @@
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        closeSettings();
-        elements.confirmDialog.classList.add("hidden");
+        if (activeConfirmCancel) {
+          e.preventDefault();
+          activeConfirmCancel();
+        } else if (!elements.settingsModal.classList.contains("hidden")) {
+          e.preventDefault();
+          closeSettings();
+        }
+      } else if (e.key === "Tab") {
+        if (!elements.confirmDialog.classList.contains("hidden")) {
+          trapModalFocus(elements.confirmDialog, e);
+        } else if (!elements.settingsModal.classList.contains("hidden")) {
+          trapModalFocus(elements.settingsModal, e);
+        }
       }
     });
   }
@@ -2426,6 +2802,7 @@
             name;
           elements.modelSelected.querySelector(".selected-size").textContent =
             size;
+          updateModelDropdown();
         }
       }
       if (settings.language) {
@@ -2437,14 +2814,18 @@
           `[data-value="${settings.language}"]`,
         );
         if (langOpt && elements.languageSelected) {
-          elements.languageSelected.querySelector(
-            ".selected-name",
-          ).textContent = langOpt.textContent;
+            elements.languageSelected.querySelector(
+              ".selected-name",
+            ).textContent = langOpt.textContent.trim();
           // Update selection state
           elements.languageOptions
             .querySelectorAll(".dropdown-option")
-            .forEach((o) => o.classList.remove("selected"));
+            .forEach((o) => {
+              o.classList.remove("selected");
+              o.setAttribute("aria-selected", "false");
+            });
           langOpt.classList.add("selected");
+          langOpt.setAttribute("aria-selected", "true");
         }
       }
 
@@ -2470,10 +2851,9 @@
           const buttons =
             elements.deviceSelector.querySelectorAll(".device-btn");
           buttons.forEach((btn) => {
-            btn.classList.toggle(
-              "selected",
-              btn.dataset.value === settings.device,
-            );
+            const selected = btn.dataset.value === settings.device;
+            btn.classList.toggle("selected", selected);
+            btn.setAttribute("aria-pressed", String(selected));
           });
         }
       }

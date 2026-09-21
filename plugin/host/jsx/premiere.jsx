@@ -4,13 +4,25 @@
  */
 
 $._PPP_ = {
-  exportSequenceAudio: function (seqName, outputPath, presetPath) {
+  exportSequenceAudio: function (expectedSequenceId, expectedProjectPath, outputPath, presetPath) {
     var debugSteps = [];
     debugSteps.push("Starting exportSequenceAudio");
 
     try {
       var seq = app.project.activeSequence;
       if (!seq) return JSON.stringify({ success: false, message: "No active sequence" });
+
+      function normalizeProjectPath(value) {
+        return String(value || "").replace(/\\/g, "/").toLowerCase();
+      }
+
+      var actualSequenceId = seq.sequenceID !== undefined ? String(seq.sequenceID) : "";
+      if (!expectedSequenceId || actualSequenceId !== String(expectedSequenceId)) {
+        return JSON.stringify({ success: false, message: "Active sequence changed. Please retry." });
+      }
+      if (expectedProjectPath && normalizeProjectPath(app.project.path) !== normalizeProjectPath(expectedProjectPath)) {
+        return JSON.stringify({ success: false, message: "Premiere project changed. Please retry." });
+      }
 
       function secondsFromTime(value) {
         var TICKS_PER_SECOND = 254016000000;
@@ -32,27 +44,7 @@ $._PPP_ = {
         return null;
       }
 
-      function getSequenceRangeInfo(seq) {
-        var inSeconds = null;
-        var outSeconds = null;
-        try {
-          if (typeof seq.getInPoint === "function") inSeconds = secondsFromTime(seq.getInPoint());
-          if (typeof seq.getOutPoint === "function") outSeconds = secondsFromTime(seq.getOutPoint());
-        } catch (rangeErr) {
-          debugSteps.push("Range read error: " + rangeErr.toString());
-        }
-
-        if (outSeconds !== null && outSeconds > 0) {
-          if (inSeconds !== null && outSeconds > inSeconds) {
-            return {
-              timelineInPointSeconds: inSeconds,
-              timelineDurationSeconds: outSeconds - inSeconds,
-              usedInOutRange: true
-            };
-          }
-          return { timelineInPointSeconds: 0, timelineDurationSeconds: outSeconds, usedInOutRange: false };
-        }
-
+      function getFullSequenceRangeInfo(seq) {
         var endSeconds = secondsFromTime(seq.end);
         if (endSeconds !== null && endSeconds > 0) {
           return { timelineInPointSeconds: 0, timelineDurationSeconds: endSeconds, usedInOutRange: false };
@@ -66,7 +58,7 @@ $._PPP_ = {
         return { timelineInPointSeconds: 0, timelineDurationSeconds: null, usedInOutRange: false };
       }
 
-      var rangeInfo = getSequenceRangeInfo(seq);
+      var rangeInfo = getFullSequenceRangeInfo(seq);
       var outFile = new File(outputPath);
       var outFsName = outFile.fsName;
 
@@ -74,6 +66,9 @@ $._PPP_ = {
       if (!presetFile.exists) {
         var p2 = new File(presetPath + "/AudioWav.epr");
         if (p2.exists) presetFile = p2;
+      }
+      if (!presetFile.exists) {
+        return JSON.stringify({ success: false, message: "Audio export preset not found" });
       }
       var presetFsName = presetFile.fsName;
 
@@ -83,73 +78,27 @@ $._PPP_ = {
       debugSteps.push("Out: " + outFsName);
       debugSteps.push("Preset: " + presetFsName);
 
-      function exportResult(message) {
-        return JSON.stringify({
-          success: true,
-          message: message,
-          debug: debugSteps,
-          timelineDurationSeconds: rangeInfo.timelineDurationSeconds,
-          timelineInPointSeconds: rangeInfo.timelineInPointSeconds,
-          usedInOutRange: rangeInfo.usedInOutRange
-        });
+      if (typeof seq.exportAsMediaDirect !== "function") {
+        return JSON.stringify({ success: false, message: "Premiere direct export API unavailable", debug: debugSteps });
       }
 
-      if (typeof seq.exportAsMediaDirect === "function") {
-        debugSteps.push("Using exportAsMediaDirect");
-        var range = 1;
-        if (app.encoder && app.encoder.ENCODE_IN_TO_OUT !== undefined) range = app.encoder.ENCODE_IN_TO_OUT;
-
-        try {
-          seq.exportAsMediaDirect(outFsName, presetFsName, range);
-        } catch (directErr) {
-          debugSteps.push("Direct export error: " + directErr.toString());
+      debugSteps.push("Using Premiere exportAsMediaDirect");
+      try {
+        var directResult = seq.exportAsMediaDirect(outFsName, presetFsName, 0);
+        if (directResult) {
+          return JSON.stringify({
+            success: true,
+            message: "Premiere direct export completed",
+            exportMode: "premiere-direct",
+            debug: debugSteps,
+            timelineDurationSeconds: rangeInfo.timelineDurationSeconds,
+            timelineInPointSeconds: rangeInfo.timelineInPointSeconds,
+            usedInOutRange: rangeInfo.usedInOutRange
+          });
         }
-
-        for (var w = 0; w < 20; w++) {
-          if (outFile.exists) {
-            $.sleep(500);
-            return exportResult("Export OK");
-          }
-          $.sleep(500);
-        }
-
-        if (!outFile.exists) {
-          debugSteps.push("Retry with Range 0");
-          try {
-            seq.exportAsMediaDirect(outFsName, presetFsName, 0);
-            for (var w2 = 0; w2 < 10; w2++) {
-              if (outFile.exists) {
-                $.sleep(500);
-                return exportResult("Export OK");
-              }
-              $.sleep(500);
-            }
-          } catch (retryErr) {
-            debugSteps.push("Retry failed: " + retryErr.toString());
-          }
-        }
-      } else {
-        debugSteps.push("exportAsMediaDirect not available");
-      }
-
-      if (!outFile.exists && app.encoder) {
-        debugSteps.push("Trying AME fallback");
-        app.encoder.launchEncoder();
-        try {
-          var jobID = app.encoder.encodeSequence(seq, outFsName, presetFsName, 0, 1);
-          if (jobID) {
-            app.encoder.startBatch();
-            for (var k = 0; k < 40; k++) {
-              if (outFile.exists) {
-                $.sleep(1500);
-                return exportResult("AME Export OK");
-              }
-              $.sleep(1000);
-            }
-          }
-        } catch (ameErr) {
-          debugSteps.push("AME Error: " + ameErr.toString());
-        }
+        debugSteps.push("Premiere direct export returned false");
+      } catch (directErr) {
+        debugSteps.push("Premiere direct export error: " + directErr.toString());
       }
 
       return JSON.stringify({ success: false, message: "Export failed", debug: debugSteps });
@@ -158,11 +107,22 @@ $._PPP_ = {
     }
   },
 
-  importSrtToTimeline: function (srtPath, keepInBin, startTimeSeconds) {
+  importSrtToTimeline: function (srtPath, keepInBin, startTimeSeconds, expectedSequenceId, expectedProjectPath) {
     var debugLog = [];
     try {
       var seq = app.project.activeSequence;
       if (!seq) return JSON.stringify({ success: false, message: "No active sequence", debug: debugLog });
+
+      function normalizeProjectPath(value) {
+        return String(value || "").replace(/\\/g, "/").toLowerCase();
+      }
+
+      if (!expectedSequenceId || String(seq.sequenceID || "") !== String(expectedSequenceId)) {
+        return JSON.stringify({ success: false, message: "Active sequence changed. SRT was not imported.", debug: debugLog });
+      }
+      if (expectedProjectPath && normalizeProjectPath(app.project.path) !== normalizeProjectPath(expectedProjectPath)) {
+        return JSON.stringify({ success: false, message: "Premiere project changed. SRT was not imported.", debug: debugLog });
+      }
 
       var srtFile = new File(srtPath);
       if (!srtFile.exists) return JSON.stringify({ success: false, message: "SRT file not found at " + srtFile.fsName, debug: debugLog });
@@ -170,7 +130,7 @@ $._PPP_ = {
       var rootItem = app.project.rootItem;
       var importTarget = rootItem;
       keepInBin = !!keepInBin;
-      startTimeSeconds = parseFloat(startTimeSeconds) || 0;
+      startTimeSeconds = Math.max(0, parseFloat(startTimeSeconds) || 0);
 
       if (keepInBin) {
         var autoCaptionBin = null;
@@ -206,7 +166,12 @@ $._PPP_ = {
       if (!importResult) return JSON.stringify({ success: false, message: "importFiles returned false", debug: debugLog });
 
       var importedItem = null;
-      var searchName = decodeURI(srtFile.name);
+      var searchName = srtFile.name;
+      try {
+        searchName = decodeURI(srtFile.name);
+      } catch (decodeErr) {
+        debugLog.push("Filename decode skipped: " + decodeErr.toString());
+      }
       var searchNameNoExt = searchName.replace(".srt", "");
       for (var j = 0; j < importTarget.children.numItems; j++) {
         var item = importTarget.children[j];
@@ -226,7 +191,6 @@ $._PPP_ = {
         try {
           var result = seq.createCaptionTrack(importedItem, startTimeSeconds);
           if (result) {
-            $.sleep(500);
             return JSON.stringify({ success: true, mode: "track", cleanupResult: cleanupImportedProjectItem(importedItem) });
           }
           debugLog.push("createCaptionTrack returned false");

@@ -3,17 +3,20 @@
 
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none';" />
   <title>AutoCaption</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 
 <body>
   <!-- Settings Modal -->
-  <div id="settings-modal" class="modal hidden">
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true"
+    aria-labelledby="settings-title" aria-hidden="true">
     <div class="modal-content">
       <div class="modal-header">
-        <h2>Settings</h2>
-        <button id="close-modal-btn" class="close-btn" aria-label="Close">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" id="close-modal-btn" class="close-btn" aria-label="Close settings">
           &times;
         </button>
       </div>
@@ -33,33 +36,35 @@
         </div>
 
         <div class="control-group" style="margin-top: 10px">
-          <button id="delete-models-btn" class="danger-btn" style="width: 100%"
+          <button type="button" id="delete-models-btn" class="danger-btn" style="width: 100%"
             title="Removes all downloaded Whisper models to free up disk space">
             Delete All Models
           </button>
         </div>
 
-        <div id="uninstall-status" class="status-message hidden"></div>
+        <div id="uninstall-status" class="status-message hidden" role="status" aria-live="polite"
+          aria-atomic="true"></div>
 
         <h3 style="margin-top: 18px">Diagnostics</h3>
         <p>Check local setup, models, GPU, and Premiere bridge files.</p>
 
         <div class="control-group" style="margin-top: 10px">
-          <button id="run-diagnostics-btn" class="secondary-btn" style="width: 100%"
+          <button type="button" id="run-diagnostics-btn" class="secondary-btn" style="width: 100%"
             title="Checks AutoCaption local setup and reports common issues">
             Check Setup
           </button>
         </div>
 
-        <div id="diagnostics-summary" class="diagnostics-summary hidden"></div>
-        <div id="diagnostics-list" class="diagnostics-list hidden"></div>
+        <div id="diagnostics-summary" class="diagnostics-summary hidden" role="status" aria-live="polite"
+          aria-atomic="true"></div>
+        <div id="diagnostics-list" class="diagnostics-list hidden" aria-live="polite"></div>
 
         <h3 style="margin-top: 18px">Advanced</h3>
 
         <!-- Processing Device Setting -->
         <div class="toggle-group device-toggle-group">
           <label class="toggle-label">
-            <input type="checkbox" id="manual-device-toggle" />
+            <input type="checkbox" id="manual-device-toggle" aria-controls="device-selector" />
             <span class="toggle-slider"></span>
             <span class="toggle-text">
               <strong>Manual Device Selection</strong>
@@ -67,10 +72,10 @@
             </span>
           </label>
           <div class="device-selector disabled" id="device-selector">
-            <button type="button" class="device-btn selected" data-value="gpu">
+            <button type="button" class="device-btn selected" data-value="gpu" aria-pressed="true">
               GPU (CUDA)
             </button>
-            <button type="button" class="device-btn" data-value="cpu">
+            <button type="button" class="device-btn" data-value="cpu" aria-pressed="false">
               CPU
             </button>
           </div>
@@ -99,17 +104,20 @@
               align-items: center;
             ">
           <h3 style="margin: 0">System Logs</h3>
-          <button id="clear-log-btn" class="secondary-btn small-btn" style="padding: 2px 8px; height: 24px">
+          <button type="button" id="clear-log-btn" class="secondary-btn small-btn"
+            style="padding: 2px 8px; height: 24px">
             Clear
           </button>
         </div>
-        <div id="log-container" class="log-container"></div>
+        <div id="log-container" class="log-container" role="log" aria-live="polite"
+          aria-relevant="additions text" aria-atomic="false"></div>
       </div>
     </div>
   </div>
 
   <!-- Custom Confirmation Dialog -->
-  <div id="confirm-dialog" class="modal hidden">
+  <div id="confirm-dialog" class="modal hidden" role="dialog" aria-modal="true"
+    aria-labelledby="confirm-title" aria-describedby="confirm-message" aria-hidden="true">
     <div class="modal-content" style="max-width: 330px">
       <div class="modal-header">
         <h2 id="confirm-title">Confirm Action</h2>
@@ -117,10 +125,10 @@
       <div class="modal-body">
         <p id="confirm-message">Are you sure?</p>
         <div class="confirm-buttons">
-          <button id="confirm-cancel-btn" class="secondary-btn">
+          <button type="button" id="confirm-cancel-btn" class="secondary-btn">
             Cancel
           </button>
-          <button id="confirm-ok-btn" class="danger-btn">Confirm</button>
+          <button type="button" id="confirm-ok-btn" class="danger-btn">Confirm</button>
         </div>
       </div>
     </div>
@@ -136,9 +144,11 @@
       <div class="header-right">
         <div class="status-wrapper" title="Plugin Status">
           <span id="server-indicator" class="indicator loading"></span>
-          <span id="server-status-text" class="status-text">Starting...</span>
+          <span id="server-status-text" class="status-text" role="status" aria-live="polite"
+            aria-atomic="true">Starting...</span>
         </div>
-        <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">
+        <button type="button" id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings"
+          aria-controls="settings-modal" aria-expanded="false">
           <img src="assets/settings.svg" alt="Settings" class="settings-icon" />
         </button>
       </div>
@@ -149,11 +159,13 @@
     <!-- Transcribe -->
     <div id="transcribe-tab" class="tab-content active">
       <div class="control-group">
-        <label>Model Size</label>
+        <label id="model-label">Model Size</label>
         <div class="custom-dropdown" id="model-dropdown">
-          <div class="dropdown-selected" id="model-selected">
+          <div class="dropdown-selected" id="model-selected" role="button" tabindex="0" aria-haspopup="listbox"
+            aria-expanded="false" aria-disabled="false" aria-controls="model-options"
+            aria-labelledby="model-label model-selected-value">
             <div class="selected-info">
-              <span class="selected-name">Base</span>
+              <span class="selected-name" id="model-selected-value">Base</span>
               <span class="selected-size">(142 MB)</span>
             </div>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -161,7 +173,7 @@
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
           </div>
-          <div class="dropdown-options" id="model-options">
+          <div class="dropdown-options" id="model-options" role="listbox" aria-labelledby="model-label">
             <div class="dropdown-option" data-value="tiny" data-size="75">
               <div class="option-content">
                 <div class="option-header">
@@ -221,10 +233,12 @@
       </div>
 
       <div class="control-group">
-        <label>Language</label>
+        <label id="language-label">Language</label>
         <div class="custom-dropdown simple" id="language-dropdown">
-          <div class="dropdown-selected" id="language-selected">
-            <span class="selected-name">Auto Detect</span>
+          <div class="dropdown-selected" id="language-selected" role="button" tabindex="0" aria-haspopup="listbox"
+            aria-expanded="false" aria-disabled="false" aria-controls="language-options-list"
+            aria-labelledby="language-label language-selected-value">
+            <span class="selected-name" id="language-selected-value">Auto Detect</span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round" class="dropdown-arrow">
               <polyline points="6 9 12 15 18 9"></polyline>
@@ -232,11 +246,13 @@
           </div>
           <div class="dropdown-options" id="language-options">
             <div class="dropdown-search">
-              <input type="text" id="language-search" placeholder="Search language..." autocomplete="off" />
+              <input type="search" id="language-search" placeholder="Search language..." autocomplete="off"
+                aria-label="Search language" />
             </div>
-            <div class="dropdown-option selected" data-value="auto">
+            <div id="language-options-list" role="listbox" aria-labelledby="language-label">
+              <div class="dropdown-option selected" data-value="auto">
               Auto Detect
-            </div>
+              </div>
             <div class="dropdown-option" data-value="en">English</div>
             <div class="dropdown-option" data-value="id">
               Indonesian (Bahasa Indonesia)
@@ -404,7 +420,8 @@
             <div class="dropdown-option" data-value="vi">
               Vietnamese (Tiếng Việt)
             </div>
-            <div class="dropdown-option" data-value="cy">Welsh (Cymraeg)</div>
+              <div class="dropdown-option" data-value="cy">Welsh (Cymraeg)</div>
+            </div>
           </div>
         </div>
         <input type="hidden" id="language-select" value="auto" />
@@ -412,10 +429,7 @@
 
       <div class="control-group formatter-panel">
         <div class="formatter-panel-header">
-          <div>
-            <span class="formatter-kicker">Format Deck</span>
-            <h3>Subtitle Format</h3>
-          </div>
+          <h3>Subtitle Format</h3>
           <span id="max-words-value" class="slider-value">Auto</span>
         </div>
 
@@ -425,19 +439,15 @@
         </div>
 
         <div class="formatter-mini-grid">
-          <label class="mini-check">
+          <label class="mini-check" title="Remove periods from subtitle text">
             <input type="checkbox" id="formatter-remove-periods-toggle" checked />
             <span>No dots</span>
           </label>
-          <label class="mini-check">
-            <input type="checkbox" id="formatter-remove-commas-toggle" checked />
-            <span>No ending commas</span>
-          </label>
-          <label class="mini-check">
+          <label class="mini-check" title="Trim extra spaces from subtitle text">
             <input type="checkbox" id="formatter-trim-whitespace-toggle" checked />
             <span>Trim spaces</span>
           </label>
-          <label class="mini-check">
+          <label class="mini-check" title="Capitalize the first letter">
             <input type="checkbox" id="formatter-capitalize-toggle" />
             <span>Capitalize</span>
           </label>
@@ -455,12 +465,13 @@
       </div>
 
       <!-- Transcribe Button / Progress -->
-      <div class="transcribe-button-container">
-        <button id="transcribe-btn" class="transcribe-btn" disabled>
+      <footer class="transcribe-button-container" aria-label="Transcription actions">
+        <button type="button" id="transcribe-btn" class="transcribe-btn" disabled>
           <span class="btn-text">Transcribe Sequence</span>
         </button>
-        <button id="cancel-btn" class="cancel-btn hidden">Cancel</button>
-      </div>
+        <button type="button" id="cancel-btn" class="cancel-btn hidden">Cancel</button>
+        <span id="progress-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
+      </footer>
     </div>
 
   </div>

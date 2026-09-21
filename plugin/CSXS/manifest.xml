@@ -26,12 +26,11 @@
         <Extension Id="com.mtianms.autocaption.panel">
             <DispatchInfo>
                 <Resources>
-                    <MainPath>./index.html</MainPath>
-                    <ScriptPath>./jsx/premiere.jsx</ScriptPath>
+                    <MainPath>./client/index.html</MainPath>
+                    <ScriptPath>./host/jsx/premiere.jsx</ScriptPath>
                     <CEFCommandLine>
                         <Parameter>--enable-nodejs</Parameter>
                         <Parameter>--mixed-context</Parameter>
-                        <Parameter>--allow-file-access-from-files</Parameter>
                     </CEFCommandLine>
                 </Resources>
                 <Lifecycle>
@@ -55,7 +54,7 @@
                         </MaxSize>
                     </Geometry>
                     <Icons>
-                        <Icon Type="Normal">./assets/icon.png</Icon>
+                        <Icon Type="Normal">./client/assets/icon.png</Icon>
                     </Icons>
                 </UI>
             </DispatchInfo>

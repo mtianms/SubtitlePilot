@@ -1,5 +1,6 @@
 bin/
 bin.tmp/
+bin.old/
 runtime.zip
 *.part
 *.tmp
@@ -9,3 +10,5 @@ runtime.zip
 coverage/
 .DS_Store
 Thumbs.db
+.agents/
+skills-lock.json

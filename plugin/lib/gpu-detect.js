@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 
 const GPU_CACHE_TTL_MS = 30000;
-const NVIDIA_SMI_TIMEOUT_MS = 1500;
+const NVIDIA_SMI_TIMEOUT_MS = 5000;
 let gpuCache = null;
 let gpuCacheTime = 0;
 const binaryCache = new Map();
@@ -22,12 +22,34 @@ function resolveNvidiaSmi() {
     process.env.ProgramFiles
       ? path.join(process.env.ProgramFiles, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
       : null,
+    process.env.ProgramW6432
+      ? path.join(process.env.ProgramW6432, "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
+      : null,
+    process.env["ProgramFiles(x86)"]
+      ? path.join(process.env["ProgramFiles(x86)"], "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe")
+      : null,
     process.env.SystemRoot
       ? path.join(process.env.SystemRoot, "System32", "nvidia-smi.exe")
       : null,
   ].filter(Boolean);
 
-  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+  const localPath = candidates.find((candidate) => fs.existsSync(candidate));
+  if (localPath) return localPath;
+
+  try {
+    const command = process.platform === "win32" ? "where.exe" : "which";
+    const executable = process.platform === "win32" ? "nvidia-smi.exe" : "nvidia-smi";
+    const fromPath = execFileSync(command, [executable], {
+      encoding: "utf8",
+      timeout: 1000,
+      windowsHide: true,
+    })
+      .trim()
+      .split(/\r?\n/)[0];
+    return fromPath && fs.existsSync(fromPath) ? fromPath : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function detectGPU() {
@@ -63,12 +85,14 @@ function detectGPU() {
     if (output) {
       const parts = output
         .trim()
+        .split(/\r?\n/)[0]
         .split(",")
         .map((s) => s.trim());
-      if (parts.length >= 3) {
+      const vram = parseInt(parts[1], 10);
+      if (parts.length >= 3 && Number.isFinite(vram)) {
         result.available = true;
         result.name = parts[0];
-        result.vram = parseInt(parts[1], 10);
+        result.vram = vram;
         result.driverVersion = parts[2];
       }
     }
@@ -98,11 +122,20 @@ function getGpuStatusString() {
 function getBestWhisperBinary(binDir, preferGpu = true) {
   const cacheKey = path.resolve(binDir);
   let cached = binaryCache.get(cacheKey);
-  if (!cached) {
+  const expectedCudaFiles = process.platform === "win32"
+    ? ["ggml-cuda.dll"]
+    : ["libggml-cuda.so", "libggml-cuda.dylib"];
+  const hasCuda = expectedCudaFiles.some((fileName) => fs.existsSync(path.join(binDir, fileName)));
+  if (
+    !cached ||
+    !cached.whisperPath ||
+    !fs.existsSync(cached.whisperPath) ||
+    cached.hasCuda !== hasCuda
+  ) {
     const binaries = [
-      path.join(binDir, "whisper-cli.exe"),
-      path.join(binDir, "main.exe"),
-      path.join(binDir, "whisper.exe"),
+      path.join(binDir, process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli"),
+      path.join(binDir, process.platform === "win32" ? "main.exe" : "main"),
+      path.join(binDir, process.platform === "win32" ? "whisper.exe" : "whisper"),
     ];
 
     let whisperPath = null;
@@ -115,7 +148,7 @@ function getBestWhisperBinary(binDir, preferGpu = true) {
 
     cached = {
       whisperPath,
-      hasCuda: fs.existsSync(path.join(binDir, "ggml-cuda.dll")),
+      hasCuda,
     };
     binaryCache.set(cacheKey, cached);
   }
@@ -140,4 +173,3 @@ module.exports = {
   getGpuStatusString,
   getBestWhisperBinary,
 };
-

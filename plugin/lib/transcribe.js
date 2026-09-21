@@ -13,6 +13,7 @@ const { getBestWhisperBinary } = require("./gpu-detect");
 const {
   downloadModel,
   isModelDownloaded,
+  cancelModelDownload,
   cancelAllDownloads,
 } = require("./downloader");
 const logger = require("./logger");
@@ -79,7 +80,27 @@ async function transcribe(options, onProgress = null, onStatus = null) {
 
   const status = onStatus || ((msg) => logger.info(msg));
   const progress = onProgress || (() => {});
+  const reportProgress = (...args) => {
+    try {
+      progress(...args);
+    } catch (error) {
+      logger.warn(`Progress callback failed: ${error.message}`);
+    }
+  };
   const jobId = generateJobId();
+
+  // ponytail: one transcription at a time; Whisper/model files are shared and
+  // parallel jobs otherwise race on downloads, GPU memory, and output paths.
+  if (activeProcesses.size > 0) {
+    throw new Error("Another transcription is already running. Please wait.");
+  }
+  const jobState = {
+    proc: null,
+    cancelled: false,
+    model,
+    phase: "preparing",
+  };
+  activeProcesses.set(jobId, jobState);
 
   logger.info(`Starting transcription job: ${jobId}`);
   logger.debug(`Audio: ${audioPath}, Model: ${model}, Language: ${language}`);
@@ -87,11 +108,21 @@ async function transcribe(options, onProgress = null, onStatus = null) {
   try {
     paths.ensureDirectories();
 
+    if (jobState.cancelled) throw new Error("Transcription cancelled");
+
+    const runtime = paths.getRuntimeStatus();
+    if (!runtime.complete) {
+      const detail = runtime.missingFiles.length
+        ? ` Missing: ${runtime.missingFiles.join(", ")}.`
+        : "";
+      throw new Error(`Whisper runtime is incomplete.${detail}`);
+    }
+
     // Step 1: Check/download model
     status(`Checking model: ${model}`);
-    progress(5, "Checking model...");
+    reportProgress(5, "Checking model...");
 
-    if (!isModelDownloaded(model, paths.MODELS_DIR)) {
+    if (!(await isModelDownloaded(model, paths.MODELS_DIR))) {
       status(`Downloading model: ${model}...`);
       logger.info(`Model not found, downloading: ${model}`);
       await downloadModel(
@@ -99,13 +130,14 @@ async function transcribe(options, onProgress = null, onStatus = null) {
         paths.MODELS_DIR,
         (percent, downloaded, total) => {
           const adjustedPercent = 5 + Math.round(percent * 0.35);
-          progress(adjustedPercent, `Downloading Model: ${percent}%`);
+          reportProgress(adjustedPercent, `Downloading Model: ${percent}%`);
         },
       );
+      if (jobState.cancelled) throw new Error("Transcription cancelled");
       status("Model download complete!");
       logger.info("Model download complete");
     }
-    progress(40, "Model ready");
+    reportProgress(40, "Model ready");
 
     // Step 2: Get whisper binary
     status("Preparing transcription...");
@@ -188,7 +220,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       `Audio duration estimate: ${audioDuration.toFixed(1)}s, Processing estimate: ${(estimatedMs / 1000).toFixed(1)}s`,
     );
 
-    progress(45, "Transcribing: 0%", {
+    reportProgress(45, "Transcribing: 0%", {
       phase: "transcribing",
       progress: 0,
       elapsedMs: 0,
@@ -198,6 +230,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       audioDuration,
     });
     status("Starting transcription...");
+    if (jobState.cancelled) throw new Error("Transcription cancelled");
 
     await new Promise((resolve, reject) => {
       const proc = spawn(whisperBinary.path, args, {
@@ -205,8 +238,8 @@ async function transcribe(options, onProgress = null, onStatus = null) {
         cwd: paths.BIN_DIR,
       });
 
-      const jobState = { proc, cancelled: false };
-      activeProcesses.set(jobId, jobState);
+      jobState.proc = proc;
+      jobState.phase = "transcribing";
 
       let stdout = "";
       let stderr = "";
@@ -216,11 +249,10 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       let progressInterval = null;
       let settled = false;
 
-      const settleReject = (err) => {
+      const settleReject = (err, removeProcess = true) => {
         if (settled) return;
         settled = true;
         if (progressInterval) clearInterval(progressInterval);
-        activeProcesses.delete(jobId);
         reject(err);
       };
 
@@ -228,7 +260,6 @@ async function transcribe(options, onProgress = null, onStatus = null) {
         if (settled) return;
         settled = true;
         if (progressInterval) clearInterval(progressInterval);
-        activeProcesses.delete(jobId);
         resolve(value);
       };
 
@@ -236,7 +267,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
         jobState.cancelled = true;
         logger.error(`Progress callback failed: ${err.message}`, err);
         killProcess(proc);
-        settleReject(err);
+        settleReject(err, false);
       };
 
       const startTime = Date.now();
@@ -327,7 +358,9 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       });
 
       proc.on("close", (code) => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
 
         if (jobState.cancelled) {
           logger.info(`Transcription cancelled: ${jobId}`);
@@ -368,7 +401,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       throw new Error("SRT file was not created");
     }
 
-    progress(100, "Complete!", {
+    reportProgress(100, "Complete!", {
       phase: "complete",
       progress: 100,
       remainingMs: 0,
@@ -458,6 +491,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
     const subtitleCount = (srtContent.match(/^\d+$/gm) || []).length;
     logger.info(`Transcription complete: ${subtitleCount} subtitles generated`);
 
+    activeProcesses.delete(jobId);
     return {
       success: true,
       jobId,
@@ -470,7 +504,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
     };
   } catch (error) {
     activeProcesses.delete(jobId);
-    progress(0, "Error", {
+    reportProgress(0, "Error", {
       phase: "error",
       remainingMs: null,
     });
@@ -509,8 +543,8 @@ function cancelTranscription(jobId) {
   const jobState = activeProcesses.get(jobId);
   if (jobState) {
     jobState.cancelled = true;
+    if (!jobState.proc) cancelModelDownload(jobState.model);
     killProcess(jobState.proc);
-    activeProcesses.delete(jobId);
     logger.info(`Transcription cancelled: ${jobId}`);
     return true;
   }
@@ -527,7 +561,6 @@ function cancelAll() {
     jobState.cancelled = true;
     killProcess(jobState.proc);
   }
-  activeProcesses.clear();
   if (count > 0) {
     logger.info(`Cancelled ${count} active transcription(s)`);
   }
@@ -541,12 +574,21 @@ function getActiveJobs() {
   return Array.from(activeProcesses.keys());
 }
 
+function isModelActive(modelName) {
+  for (const jobState of activeProcesses.values()) {
+    if (jobState.model === modelName) return true;
+  }
+  return false;
+}
+
 module.exports = {
   transcribe,
   cancelTranscription,
   cancelAll,
   getActiveJobs,
+  isModelActive,
   generateJobId,
+  trimSrtToMaxEndTime,
   removeNearDuplicateCaptions,
   removeTrailingEchoCaptions,
 };
@@ -780,12 +822,12 @@ function parseSrtBlocks(srtContent) {
     .filter((item) => item.text);
 }
 
-function trimSrtToMaxEndTime(srtContent, maxEndTime, toleranceSeconds = 0.05) {
+function trimSrtToMaxEndTime(srtContent, maxEndTime) {
   const blocks = parseSrtBlocks(srtContent);
   if (blocks.length === 0) return srtContent;
 
   const boundedBlocks = [];
-  const hardLimit = maxEndTime + toleranceSeconds;
+  let changed = false;
 
   for (const block of blocks) {
     if (
@@ -796,7 +838,8 @@ function trimSrtToMaxEndTime(srtContent, maxEndTime, toleranceSeconds = 0.05) {
       continue;
     }
 
-    if (block.startTime >= hardLimit) {
+    if (block.startTime >= maxEndTime) {
+      changed = true;
       continue;
     }
 
@@ -805,13 +848,14 @@ function trimSrtToMaxEndTime(srtContent, maxEndTime, toleranceSeconds = 0.05) {
       lines[block.timeLineIndex] =
         `${formatTime(block.startTime)} --> ${formatTime(maxEndTime)}`;
       boundedBlocks.push(Object.assign({}, block, { block: lines.join("\n") }));
+      changed = true;
       continue;
     }
 
     boundedBlocks.push(block);
   }
 
-  if (boundedBlocks.length === blocks.length) return srtContent;
+  if (!changed && boundedBlocks.length === blocks.length) return srtContent;
   return renumberSrtBlocks(boundedBlocks);
 }
 

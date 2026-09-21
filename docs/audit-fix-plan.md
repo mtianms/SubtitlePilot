@@ -8,7 +8,7 @@ Memperbaiki temuan audit project AutoCaption dengan prioritas bug yang berdampak
 
 ### 1. Saved manual GPU mode berubah jadi CPU saat startup
 
-**File:** `js/main.js`
+**File:** `plugin/client/js/main.js`
 
 **Masalah:**
 `init()` memanggil `loadSettings()` sebelum `checkStatus()`. Saat `loadSettings()` menjalankan `updateDeviceSelectorState()`, `state.gpuAvailable` masih default `false`, sehingga pilihan `device: "gpu"` dipaksa menjadi CPU. Setelah GPU detection selesai, pilihan GPU tidak dikembalikan.
@@ -29,7 +29,7 @@ Memperbaiki temuan audit project AutoCaption dengan prioritas bug yang berdampak
 
 ### 2. Export audio pakai in/out range, import caption selalu di timeline 0
 
-**File:** `js/main.js`, `jsx/premiere.jsx`
+**File:** `plugin/client/js/main.js`, `plugin/host/jsx/premiere.jsx`
 
 **Masalah:**
 Audio export memakai `ENCODE_IN_TO_OUT` saat in/out marker ada, tapi `seq.createCaptionTrack(importedItem, 0)` selalu menaruh caption di 0 detik.
@@ -71,7 +71,7 @@ Script menganggap runtime terpasang jika `bin\whisper.dll` ada, padahal app butu
 
 ### 4. Progress callback throw bisa bikin proses orphan / promise macet
 
-**File:** `lib/transcribe.js`
+**File:** `plugin/lib/transcribe.js`
 
 **Masalah:**
 `progress(...)` dipanggil di `setInterval` tanpa try/catch. Jika callback UI throw, exception keluar dari interval dan tidak masuk cleanup promise.
@@ -97,13 +97,13 @@ Script menganggap runtime terpasang jika `bin\whisper.dll` ada, padahal app butu
 
 ### 5. Hapus duplikasi export ExtendScript
 
-**File:** `js/main.js`, `jsx/premiere.jsx`
+**File:** `plugin/client/js/main.js`, `plugin/host/jsx/premiere.jsx`
 
 **Masalah:**
-`js/main.js` punya inline export script besar yang overlap dengan `$._PPP_.exportSequenceAudio`. Keduanya sudah berbeda: retry, wait-loop, preset fallback.
+`plugin/client/js/main.js` punya inline export script besar yang overlap dengan `$._PPP_.exportSequenceAudio`. Keduanya sudah berbeda: retry, wait-loop, preset fallback.
 
 **Rencana fix:**
-1. Jadikan `jsx/premiere.jsx` sebagai sumber tunggal untuk export audio.
+1. Jadikan `plugin/host/jsx/premiere.jsx` sebagai sumber tunggal untuk export audio.
 2. `main.js` hanya memanggil `$._PPP_.exportSequenceAudio(...)` setelah `ensureJSXLoaded()`.
 3. Jika JSX load gagal, tampilkan error jelas dan jangan jalankan copy inline stale.
 4. Jika fallback tetap diperlukan, generate dari file JSX bukan copy manual string panjang.
@@ -116,13 +116,13 @@ Script menganggap runtime terpasang jika `bin\whisper.dll` ada, padahal app butu
 
 ### 6. Pindahkan import SRT inline ExtendScript ke JSX bridge
 
-**File:** `js/main.js`, `jsx/premiere.jsx`
+**File:** `plugin/client/js/main.js`, `plugin/host/jsx/premiere.jsx`
 
 **Masalah:**
 Import SRT, create caption track, cleanup project item ditulis sebagai inline string panjang di UI layer.
 
 **Rencana fix:**
-1. Tambah `$._PPP_.importSrtToTimeline(srtPath, keepInBin, startTimeSeconds)` di `jsx/premiere.jsx`.
+1. Tambah `$._PPP_.importSrtToTimeline(srtPath, keepInBin, startTimeSeconds)` di `plugin/host/jsx/premiere.jsx`.
 2. Pindahkan logic dari inline script ke fungsi JSX.
 3. `main.js` hanya serialize args dan parse result.
 4. Return JSON, bukan string prefix `SUCCESS_TRACK`/`ERROR`.
@@ -135,13 +135,13 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 
 ### 7. Satukan formatter option normalization
 
-**File:** `js/main.js`, `lib/transcribe.js`, `lib/utils.js`
+**File:** `plugin/client/js/main.js`, `plugin/lib/transcribe.js`, `plugin/lib/utils.js`
 
 **Masalah:**
 `sanitizeFormatterOptions()` dan `normalizeFormatterOptions()` punya default sama di dua file.
 
 **Rencana fix:**
-1. Pindahkan normalization ke `lib/utils.js`, export sebagai `normalizeFormatterOptions`.
+1. Pindahkan normalization ke `plugin/lib/utils.js`, export sebagai `normalizeFormatterOptions`.
 2. Pakai helper sama di `main.js` dan `transcribe.js`.
 3. Update `validateSettings()` jika formatter option punya schema lebih jelas.
 
@@ -154,7 +154,7 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 
 ### 8. Hidupkan ETA display atau hapus dead code
 
-**File:** `js/main.js`
+**File:** `plugin/client/js/main.js`
 
 **Masalah:**
 `getProgressDisplayMessage()` langsung `return message`, sehingga ETA metadata dari backend tidak pernah ditampilkan. Branch `etaText` unreachable dan variabel tidak ada.
@@ -186,7 +186,7 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 ## Risiko dan mitigasi
 
 - **CEP/ExtendScript sulit dites otomatis.** Mitigasi: buat perubahan kecil, test manual di Premiere setelah setiap bridge refactor.
-- **Menghapus inline fallback bisa membuka kasus JSX load gagal.** Mitigasi: error message jelas, diagnostics cek `jsx/premiere.jsx`, dan `ensureJSXLoaded()` dibuat robust.
+- **Menghapus inline fallback bisa membuka kasus JSX load gagal.** Mitigasi: error message jelas, diagnostics cek `plugin/host/jsx/premiere.jsx`, dan `ensureJSXLoaded()` dibuat robust.
 - **Perubahan time offset bisa memengaruhi sequence tanpa in/out.** Mitigasi: default start time harus 0 dan test kedua mode.
 
 ## Checklist final

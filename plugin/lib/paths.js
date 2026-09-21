@@ -26,6 +26,14 @@ let directoriesEnsured = false;
 let whisperBinaryCache = null;
 let cudaAvailableCache = null;
 
+const IS_WINDOWS = process.platform === "win32";
+const WHISPER_BINARY_NAMES = IS_WINDOWS
+  ? ["whisper-cli.exe", "main.exe", "whisper.exe"]
+  : ["whisper-cli", "main", "whisper"];
+const REQUIRED_RUNTIME_FILES = IS_WINDOWS
+  ? ["whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll"]
+  : [];
+
 // ============================================================================
 // USER DATA PATHS (AppData)
 // ============================================================================
@@ -35,6 +43,12 @@ function getAppDataDir() {
 
   try {
     const home = os.homedir();
+    if (home && process.platform === "darwin") {
+      return path.join(home, "Library", "Application Support");
+    }
+    if (home && process.platform === "linux") {
+      return process.env.XDG_DATA_HOME || path.join(home, ".local", "share");
+    }
     if (home) {
       return path.join(home, "AppData", "Roaming");
     }
@@ -60,15 +74,16 @@ function init(rootPath) {
   if (rootPath && fs.existsSync(rootPath)) {
     PLUGIN_DIR = rootPath;
     BIN_DIR = path.join(PLUGIN_DIR, "bin");
-    ASSETS_DIR = path.join(PLUGIN_DIR, "assets");
+    ASSETS_DIR = path.join(PLUGIN_DIR, "client", "assets");
   } else {
     PLUGIN_DIR = getPluginDirFallback();
     BIN_DIR = path.join(PLUGIN_DIR, "bin");
-    ASSETS_DIR = path.join(PLUGIN_DIR, "assets");
+    ASSETS_DIR = path.join(PLUGIN_DIR, "client", "assets");
   }
 
   whisperBinaryCache = null;
   cudaAvailableCache = null;
+  directoriesEnsured = false;
 }
 
 function getPluginDirFallback() {
@@ -114,8 +129,7 @@ function findWhisperBinary() {
     return whisperBinaryCache;
   }
 
-  const binaries = ["whisper-cli.exe", "main.exe", "whisper.exe"];
-  for (const binName of binaries) {
+  for (const binName of WHISPER_BINARY_NAMES) {
     const binPath = path.join(BIN_DIR, binName);
     if (fs.existsSync(binPath)) {
       whisperBinaryCache = binPath;
@@ -126,16 +140,33 @@ function findWhisperBinary() {
   return null;
 }
 
+function getRuntimeStatus() {
+  const whisperPath = findWhisperBinary();
+  const missingFiles = REQUIRED_RUNTIME_FILES.filter(
+    (fileName) => !fs.existsSync(path.join(BIN_DIR, fileName)),
+  );
+
+  if (!whisperPath) {
+    missingFiles.unshift(`${WHISPER_BINARY_NAMES.join(" / ")} (one required)`);
+  }
+
+  return {
+    complete: Boolean(whisperPath) && missingFiles.length === 0,
+    whisperPath,
+    missingFiles,
+  };
+}
+
 function hasWhisper() {
-  return findWhisperBinary() !== null;
+  return getRuntimeStatus().complete;
 }
 
 function hasCuda() {
-  if (cudaAvailableCache !== null) {
-    return cudaAvailableCache;
-  }
-
-  cudaAvailableCache = fs.existsSync(path.join(BIN_DIR, "ggml-cuda.dll"));
+  const current = IS_WINDOWS
+    ? fs.existsSync(path.join(BIN_DIR, "ggml-cuda.dll"))
+    : fs.existsSync(path.join(BIN_DIR, "libggml-cuda.so")) ||
+      fs.existsSync(path.join(BIN_DIR, "libggml-cuda.dylib"));
+  if (cudaAvailableCache !== current) cudaAvailableCache = current;
   return cudaAvailableCache;
 }
 
@@ -152,6 +183,7 @@ function getModelPath(modelName) {
 // ============================================================================
 
 function getPathsInfo() {
+  const runtime = getRuntimeStatus();
   return {
     pluginDir: PLUGIN_DIR,
     dataDir: AUTOCAPTION_DATA_DIR,
@@ -161,8 +193,11 @@ function getPathsInfo() {
     itemsDir: ITEMS_DIR,
     assetsDir: ASSETS_DIR,
     templatesDir: path.join(ASSETS_DIR, "templates"), // Default bundled templates
-    whisperPath: findWhisperBinary(),
-    whisperInstalled: hasWhisper(),
+    whisperPath: runtime.whisperPath,
+    whisperBinaryFound: Boolean(runtime.whisperPath),
+    whisperInstalled: runtime.complete,
+    runtimeComplete: runtime.complete,
+    runtimeMissingFiles: runtime.missingFiles,
     cudaAvailable: hasCuda(),
   };
 }
@@ -195,6 +230,7 @@ module.exports = {
   init,
   ensureDirectories,
   findWhisperBinary,
+  getRuntimeStatus,
   hasWhisper,
   hasCuda,
   getModelPath,

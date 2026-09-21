@@ -7,6 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const https = require("https");
+const crypto = require("crypto");
 const { URL } = require("url");
 const logger = require("./logger");
 const {
@@ -19,28 +20,46 @@ const {
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
+const MODEL_REVISION = "5359861c739e955e79d9a303bcbc70fb988958b1";
+const MAX_MODEL_SIZE_FACTOR = 1.1;
 
 // Whisper model URLs from Hugging Face
 const MODEL_URLS = {
-  tiny: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+  tiny: `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-tiny.bin`,
   "tiny.en":
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin",
-  base: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-tiny.en.bin`,
+  base: `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-base.bin`,
   "base.en":
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-base.en.bin`,
   small:
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-small.bin`,
   "small.en":
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-small.en.bin`,
   medium:
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-medium.bin`,
   "medium.en":
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-medium.en.bin`,
   large:
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-large-v3.bin`,
   "large-v3":
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin",
+    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-large-v3.bin`,
 };
+
+const MODEL_SHA256 = {
+  tiny: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+  "tiny.en": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+  base: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+  "base.en": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+  small: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+  "small.en": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
+  medium: "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+  "medium.en": "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
+  large: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+  "large-v3": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+};
+
+const modelDownloadPromises = new Map();
+const verifiedModelCache = new Map();
 
 // Active downloads for cancellation
 const activeDownloads = new Map();
@@ -55,6 +74,10 @@ function cleanupDownload(download, downloadId = null, rejectAsCancelled = false)
   if (download) {
     download.cancelled = true;
     safeDestroyRequest(download.request);
+    if (download.file && typeof download.file.once === "function") {
+      download.file.once("close", () => safeUnlink(download.destPath));
+    }
+    if (download.file && typeof download.file.destroy === "function") download.file.destroy();
     safeCloseStream(download.file);
     safeUnlink(download.destPath);
     if (rejectAsCancelled && typeof download.reject === "function") {
@@ -81,9 +104,14 @@ function downloadFile(
   destPath,
   onProgress = null,
   downloadId = null,
+  expectedSha256 = null,
   redirectsRemaining = MAX_REDIRECTS,
 ) {
   return new Promise((resolve, reject) => {
+    if (!isAllowedDownloadUrl(url)) {
+      reject(new Error("Model download URL is not allowed"));
+      return;
+    }
     const dir = path.dirname(destPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -128,8 +156,16 @@ function downloadFile(
           safeCloseStream(file);
           safeUnlink(destPath);
           if (downloadId) activeDownloads.delete(downloadId);
+          if (!response.headers.location) {
+            fail(new Error("Redirect response did not include a Location header"));
+            return;
+          }
           const nextUrl = new URL(response.headers.location, url).toString();
-          downloadFile(nextUrl, destPath, onProgress, downloadId, redirectsRemaining - 1)
+          if (!isAllowedDownloadUrl(nextUrl)) {
+            fail(new Error("Model download redirected to an untrusted host"));
+            return;
+          }
+          downloadFile(nextUrl, destPath, onProgress, downloadId, expectedSha256, redirectsRemaining - 1)
             .then((value) => settle(null, value))
             .catch(settle);
           return;
@@ -141,10 +177,24 @@ function downloadFile(
         }
 
         const totalSize = parseInt(response.headers["content-length"], 10) || 0;
+        const responseSha256 = normalizeSha256(expectedSha256) || getResponseSha256(response.headers);
+        const hash = responseSha256 ? crypto.createHash("sha256") : null;
         let downloadedSize = 0;
+        const maxSizeBytes = getMaxModelSizeBytes(expectedSha256);
+        if (maxSizeBytes && totalSize > maxSizeBytes) {
+          response.destroy();
+          fail(new Error("Downloaded model exceeds the expected size limit"));
+          return;
+        }
 
         response.on("data", (chunk) => {
           downloadedSize += chunk.length;
+          if (maxSizeBytes && downloadedSize > maxSizeBytes) {
+            response.destroy();
+            fail(new Error("Downloaded model exceeds the expected size limit"));
+            return;
+          }
+          if (hash) hash.update(chunk);
           if (onProgress && totalSize > 0) {
             const percent = Math.round((downloadedSize / totalSize) * 100);
             const downloadedMB = Math.round(downloadedSize / (1024 * 1024));
@@ -158,6 +208,7 @@ function downloadFile(
             }
           }
         });
+        response.on("error", fail);
 
         response.pipe(file);
 
@@ -165,6 +216,10 @@ function downloadFile(
           safeCloseStream(file);
           if (totalSize > 0 && downloadedSize !== totalSize) {
             fail(new Error("Downloaded file size did not match Content-Length"));
+            return;
+          }
+          if (hash && hash.digest("hex") !== responseSha256) {
+            fail(new Error("Downloaded file checksum did not match the server checksum"));
             return;
           }
           logger.debug(`Download complete: ${destPath}`);
@@ -198,6 +253,50 @@ function downloadFile(
   });
 }
 
+function normalizeSha256(value) {
+  const checksum = String(value || "").toLowerCase();
+  return /^[a-f0-9]{64}$/.test(checksum) ? checksum : null;
+}
+
+function isAllowedDownloadUrl(value) {
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      (host === "huggingface.co" || host.endsWith(".huggingface.co") ||
+        host === "hf.co" || host.endsWith(".hf.co"))
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+function getMaxModelSizeBytes(expectedSha256) {
+  if (!expectedSha256) return null;
+  const modelName = Object.keys(MODEL_SHA256).find(
+    (name) => MODEL_SHA256[name] === expectedSha256,
+  );
+  const expectedSizeMB = modelName && MODEL_INFO[modelName]
+    ? MODEL_INFO[modelName].expectedSize
+    : null;
+  return expectedSizeMB
+    ? Math.ceil(expectedSizeMB * 1024 * 1024 * MAX_MODEL_SIZE_FACTOR)
+    : null;
+}
+
+function getResponseSha256(headers) {
+  const candidates = [headers["x-linked-etag"], headers.etag];
+  for (const value of candidates) {
+    const checksum = String(value || "")
+      .replace(/^"|"$/g, "")
+      .replace(/^sha256:/i, "")
+      .toLowerCase();
+    if (/^[a-f0-9]{64}$/.test(checksum)) return checksum;
+  }
+  return null;
+}
+
 /**
  * Download a Whisper model
  * @param {string} modelName - Model name (tiny, base, small, medium, large)
@@ -206,6 +305,20 @@ function downloadFile(
  * @returns {Promise<string>} Path to downloaded model
  */
 async function downloadModel(modelName, modelsDir, onProgress = null) {
+  const promiseKey = `${path.resolve(modelsDir)}:${modelName}`;
+  const existingPromise = modelDownloadPromises.get(promiseKey);
+  if (existingPromise) return existingPromise;
+
+  const promise = downloadModelInternal(modelName, modelsDir, onProgress);
+  modelDownloadPromises.set(promiseKey, promise);
+  try {
+    return await promise;
+  } finally {
+    modelDownloadPromises.delete(promiseKey);
+  }
+}
+
+async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
   const url = MODEL_URLS[modelName];
   if (!url) {
     throw new Error(
@@ -217,7 +330,7 @@ async function downloadModel(modelName, modelsDir, onProgress = null) {
 
   const expectedSize = MODEL_INFO[modelName]?.expectedSize || null;
   if (fs.existsSync(modelPath)) {
-    if (!isModelSizeValid(modelPath, expectedSize)) {
+    if (!(await isModelDownloaded(modelName, modelsDir))) {
       logger.warn(`Model file looks invalid, re-downloading: ${modelName}`);
       safeUnlink(modelPath);
     } else {
@@ -231,7 +344,13 @@ async function downloadModel(modelName, modelsDir, onProgress = null) {
   safeUnlink(tempModelPath);
 
   try {
-    await downloadFile(url, tempModelPath, onProgress, `model-${modelName}`);
+    await downloadFile(
+      url,
+      tempModelPath,
+      onProgress,
+      `model-${modelName}`,
+      MODEL_SHA256[modelName],
+    );
     if (!isModelSizeValid(tempModelPath, expectedSize)) {
       throw new Error("Downloaded model file is incomplete. Please retry.");
     }
@@ -290,12 +409,38 @@ function replaceFileWithRollback(tempPath, finalPath) {
  * Check if model is downloaded
  * @param {string} modelName - Model name to check
  * @param {string} modelsDir - Models directory
- * @returns {boolean} True if model exists
+ * @returns {Promise<boolean>} True if model exists and matches its checksum
  */
-function isModelDownloaded(modelName, modelsDir) {
+async function isModelDownloaded(modelName, modelsDir) {
   const modelPath = path.join(modelsDir, `ggml-${modelName}.bin`);
   const expectedSize = MODEL_INFO[modelName]?.expectedSize || null;
-  return fs.existsSync(modelPath) && isModelSizeValid(modelPath, expectedSize);
+  if (!fs.existsSync(modelPath) || !isModelSizeValid(modelPath, expectedSize)) return false;
+
+  const expectedSha256 = MODEL_SHA256[modelName];
+  if (!expectedSha256) return true;
+
+  try {
+    const stats = fs.statSync(modelPath);
+    const cacheKey = `${modelPath}:${stats.size}:${stats.mtimeMs}`;
+    if (verifiedModelCache.get(modelPath) === cacheKey) return true;
+    const actualSha256 = await hashFileSha256(modelPath);
+    if (actualSha256 !== expectedSha256) return false;
+    verifiedModelCache.set(modelPath, cacheKey);
+    return true;
+  } catch (e) {
+    logger.warn(`Could not verify model checksum: ${modelName}`);
+    return false;
+  }
+}
+
+function hashFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    const stream = fs.createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("error", reject);
+    stream.on("end", () => resolve(hash.digest("hex")));
+  });
 }
 
 /**
@@ -327,9 +472,14 @@ function cancelAllDownloads() {
   }
 }
 
+function hasActiveDownloads() {
+  return activeDownloads.size > 0 || modelDownloadPromises.size > 0;
+}
+
 module.exports = {
   downloadModel,
   isModelDownloaded,
   cancelModelDownload,
   cancelAllDownloads,
+  hasActiveDownloads,
 };

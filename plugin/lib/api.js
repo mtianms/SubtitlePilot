@@ -99,6 +99,9 @@ function saveSettingsToFile(settings) {
  * Cleanup models (delete all downloaded models)
  */
 function cleanupModelsFromDisk() {
+  if (transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads()) {
+    throw new Error("Cannot delete models while a transcription or model download is active.");
+  }
   if (fs.existsSync(paths.MODELS_DIR)) {
     fs.rmSync(paths.MODELS_DIR, { recursive: true, force: true });
     fs.mkdirSync(paths.MODELS_DIR, { recursive: true });
@@ -133,11 +136,8 @@ function getDownloadedModelsFromDisk() {
         const stats = fs.statSync(filePath);
         const sizeMB = Math.round(stats.size / (1024 * 1024));
 
-        // Get display name from MODEL_INFO or capitalize the key
-        const info = MODEL_INFO[modelKey] || {
-          name: modelKey.charAt(0).toUpperCase() + modelKey.slice(1),
-          expectedSize: sizeMB,
-        };
+        const info = MODEL_INFO[modelKey];
+        if (!info || sizeMB < info.expectedSize * 0.9) continue;
 
         models.push({
           key: modelKey,
@@ -165,6 +165,11 @@ function getDownloadedModelsFromDisk() {
 function deleteModelFromDisk(modelKey) {
   if (!MODEL_INFO[modelKey]) {
     logger.warn(`Rejected unknown model delete request: ${modelKey}`);
+    return false;
+  }
+
+  if (transcribeLib.isModelActive(modelKey) || downloader.hasActiveDownloads()) {
+    logger.warn(`Rejected model delete while work is active: ${modelKey}`);
     return false;
   }
 
@@ -254,13 +259,21 @@ function collectDiagnostics() {
     addDiagnostic(checks, "error", "Settings file", "Read/write failed", e.message);
   }
 
-  if (pathInfo.whisperInstalled && pathInfo.whisperPath) {
+  if (pathInfo.runtimeComplete && pathInfo.whisperPath) {
     addDiagnostic(
       checks,
       "ok",
       "Whisper binary",
       "Found",
       pathInfo.whisperPath,
+    );
+  } else if (pathInfo.whisperBinaryFound) {
+    addDiagnostic(
+      checks,
+      "error",
+      "Whisper runtime",
+      "Incomplete runtime",
+      pathInfo.runtimeMissingFiles.join(", "),
     );
   } else {
     addDiagnostic(
@@ -389,7 +402,7 @@ function collectDiagnostics() {
     addDiagnostic(checks, "error", "Model validation", "Failed", e.message);
   }
 
-  const jsxPath = path.join(paths.PLUGIN_DIR, "jsx", "premiere.jsx");
+  const jsxPath = path.join(paths.PLUGIN_DIR, "host", "jsx", "premiere.jsx");
   if (fs.existsSync(jsxPath)) {
     addDiagnostic(checks, "ok", "Premiere bridge JSX", "Found", jsxPath);
   } else {
@@ -397,7 +410,7 @@ function collectDiagnostics() {
       checks,
       "error",
       "Premiere bridge JSX",
-      "Missing jsx/premiere.jsx",
+      "Missing host/jsx/premiere.jsx",
       jsxPath,
     );
   }
@@ -455,12 +468,15 @@ const DirectAPI = {
   getStatus() {
     paths.ensureDirectories();
     const gpu = gpuDetect.detectGPU();
+    const runtime = paths.getRuntimeStatus();
     return {
       status: "online",
       version: "1.0.0",
       setup: {
-        whisperInstalled: paths.hasWhisper(),
-        isComplete: paths.hasWhisper(),
+        whisperInstalled: Boolean(runtime.whisperPath),
+        isComplete: runtime.complete,
+        missingFiles: runtime.missingFiles,
+        cudaAvailable: paths.hasCuda(),
       },
       gpu: {
         available: gpu.available,
@@ -483,8 +499,12 @@ const DirectAPI = {
   async runSetup(options = {}, onProgress, onStatus) {
     paths.ensureDirectories();
 
-    if (!paths.hasWhisper()) {
-      throw new Error("Whisper binary not found. Plugin may be corrupted.");
+    const runtime = paths.getRuntimeStatus();
+    if (!runtime.complete) {
+      const detail = runtime.missingFiles.length
+        ? ` Missing: ${runtime.missingFiles.join(", ")}.`
+        : "";
+      throw new Error(`Whisper runtime is incomplete.${detail}`);
     }
 
     if (onProgress) onProgress(100, "Setting up: 100%");
@@ -557,9 +577,14 @@ const DirectAPI = {
    */
   deleteModel(modelKey) {
     const deleted = deleteModelFromDisk(modelKey);
+    const busy = transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads();
     return {
       success: deleted,
-      message: deleted ? `Model ${modelKey} deleted` : "Model not found",
+      message: deleted
+        ? `Model ${modelKey} deleted`
+        : busy
+          ? "Model storage is busy; stop the active job/download first"
+          : "Model not found",
     };
   },
 
@@ -586,6 +611,9 @@ const DirectAPI = {
    * @returns {Promise<object>} Download result
    */
   async downloadModel(modelKey, onProgress) {
+    if (transcribeLib.getActiveJobs().length > 0) {
+      throw new Error("Cannot download a model while transcription is active.");
+    }
     paths.ensureDirectories();
     await downloader.downloadModel(modelKey, paths.MODELS_DIR, onProgress);
     invalidateModelsCache();
