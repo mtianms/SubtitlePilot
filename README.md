@@ -1,8 +1,8 @@
-# AutoCaption
+# SubtitlePilot
 
 Panel Adobe Premiere Pro untuk membuat subtitle otomatis dari sequence aktif memakai Whisper.cpp lokal.
 
-AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, membuat file SRT, lalu mencoba mengimpor caption ke timeline Premiere Pro.
+SubtitlePilot mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, membuat file SRT, lalu mencoba mengimpor subtitle ke timeline Premiere Pro.
 
 ## Quick Start
 
@@ -15,7 +15,7 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
 2. Salin isi folder `plugin` ke folder CEP extension:
 
    ```text
-   %APPDATA%\Adobe\CEP\extensions\com.mtianms.autocaption
+   %APPDATA%\Adobe\CEP\extensions\com.mtianms.subtitlepilot
    ```
 
 3. Aktifkan unsigned CEP extension bila panel belum muncul:
@@ -32,7 +32,7 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
 5. Buka panel:
 
    ```text
-   Window > Extensions > AutoCaption
+   Window > Extensions > SubtitlePilot
    ```
 
 6. Buka project dan sequence, klik `Transcribe Sequence`.
@@ -71,7 +71,7 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
 1. Buka project Premiere Pro.
 2. Save project terlebih dahulu.
 3. Buka sequence yang ingin dibuat subtitle.
-4. Buka panel `AutoCaption`.
+4. Buka panel `SubtitlePilot`.
 5. Pilih model Whisper.
 6. Pilih bahasa atau biarkan `Auto Detect`.
 7. Atur format subtitle bila perlu.
@@ -83,8 +83,8 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
 Output SRT disimpan di folder project Premiere:
 
 ```text
-<Project Folder>\AutoCaption\<SequenceName>_1.srt
-<Project Folder>\AutoCaption\<SequenceName>_2.srt
+<Project Folder>\SubtitlePilot\<SequenceName>_1.srt
+<Project Folder>\SubtitlePilot\<SequenceName>_2.srt
 ...
 ```
 
@@ -107,7 +107,7 @@ Buka tombol Settings di kanan atas panel.
 
 ### Data user
 
-Data user disimpan di:
+Data user tetap disimpan di folder legacy berikut agar update dari AutoCaption mempertahankan model dan settings:
 
 ```text
 %APPDATA%\AutoCaption\
@@ -151,7 +151,7 @@ CUDA dianggap tersedia bila `plugin/bin/` memiliki `ggml-cuda.dll` beserta DLL C
 ## Struktur Project
 
 ```text
-AutoCaption/
+SubtitlePilot/
 ├─ plugin/                    # Root extension CEP; folder ini yang disalin ke Adobe
 │  ├─ CSXS/manifest.xml       # Manifest CEP extension
 │  ├─ client/                 # HTML, CSS, browser/CEP JavaScript, dan asset UI
@@ -204,7 +204,7 @@ AutoCaption/
 
 ### Caption tidak otomatis masuk timeline
 
-AutoCaption tetap membuat file SRT. Import manual lewat Premiere Pro bila auto-import gagal.
+SubtitlePilot tetap membuat file SRT. Import manual lewat Premiere Pro bila auto-import gagal.
 
 ## Development
 

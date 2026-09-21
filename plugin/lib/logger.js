@@ -1,5 +1,5 @@
 /**
- * AutoCaption - Centralized Logger Utility
+ * SubtitlePilot - Centralized Logger Utility
  * Provides consistent logging across all modules
  * Follows backend-dev-guidelines for error tracking
  */

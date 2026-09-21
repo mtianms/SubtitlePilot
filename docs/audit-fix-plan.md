@@ -2,7 +2,7 @@
 
 ## Tujuan
 
-Memperbaiki temuan audit project AutoCaption dengan prioritas bug yang berdampak ke hasil transkripsi, setup runtime, dan stabilitas proses.
+Memperbaiki temuan audit project SubtitlePilot dengan prioritas bug yang berdampak ke hasil transkripsi, setup runtime, dan stabilitas proses.
 
 ## Prioritas 1 — Bug correctness
 
@@ -131,7 +131,7 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 5. Masukkan start time dari Prioritas 1.
 
 **Verifikasi:**
-- Save SRT on → item tetap di AutoCaption bin.
+- Save SRT on → item tetap di SubtitlePilot bin.
 - Save SRT off → project item cleanup tetap jalan setelah caption track sukses.
 - Failed createCaptionTrack → SRT tetap tersedia sesuai mode.
 

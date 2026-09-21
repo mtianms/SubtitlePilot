@@ -1,5 +1,5 @@
 ﻿/**
- * AutoCaption - Main Frontend JavaScript
+ * SubtitlePilot - Main Frontend JavaScript
  * Direct mode: Uses lib/ modules directly (no HTTP server needed)
  */
 
@@ -44,7 +44,7 @@
         extPath = path.normalize(extPath);
       }
     } catch (e) {
-      console.debug("[AutoCaption] CSInterface unavailable; using fallback path");
+      console.debug("[SubtitlePilot] CSInterface unavailable; using fallback path");
     }
 
     // Method 2: Try __dirname fallback
@@ -52,7 +52,7 @@
       extPath = path.resolve(__dirname, "../..");
     }
 
-    console.debug("[AutoCaption] Extension Path:", extPath);
+    console.debug("[SubtitlePilot] Extension Path:", extPath);
 
     let apiLoaded = false;
     let lastError = null;
@@ -65,7 +65,7 @@
           DirectAPI = require(apiPath);
           if (DirectAPI.init) DirectAPI.init(extPath);
           apiLoaded = true;
-          console.debug("[AutoCaption] DirectAPI loaded via absolute path");
+          console.debug("[SubtitlePilot] DirectAPI loaded via absolute path");
         } catch (e) {
           lastError = e;
         }
@@ -79,7 +79,7 @@
         DirectAPI = require("../../lib/api");
         if (DirectAPI.init && extPath) DirectAPI.init(extPath);
         apiLoaded = true;
-        console.debug("[AutoCaption] DirectAPI loaded via relative path");
+        console.debug("[SubtitlePilot] DirectAPI loaded via relative path");
       } catch (e) {
         lastError = lastError || e;
       }
@@ -89,7 +89,7 @@
       apiReady = true;
     } else {
       console.error(
-        "[AutoCaption] Failed to load DirectAPI. Last Error:",
+        "[SubtitlePilot] Failed to load DirectAPI. Last Error:",
         lastError,
       );
       // Show error effectively on UI since logs fail
@@ -124,7 +124,7 @@
       }, 1000);
     }
   } catch (e) {
-    console.error("[AutoCaption] Critical Loader Error:", e);
+    console.error("[SubtitlePilot] Critical Loader Error:", e);
     console.error(e.stack);
   }
 
@@ -150,8 +150,7 @@
     useInOutRange: true,
     sequenceRange: null,
     formatterOptions: {
-      removePeriods: true,
-      removeTrailingCommas: true,
+      removePunctuation: true,
       trimWhitespace: true,
       capitalizeSentences: false,
     },
@@ -196,8 +195,8 @@
     manualDeviceToggle: document.getElementById("manual-device-toggle"),
     saveSrtToggle: document.getElementById("save-srt-toggle"),
     useInOutToggle: document.getElementById("use-in-out-toggle"),
-    formatterRemovePeriodsToggle: document.getElementById(
-      "formatter-remove-periods-toggle",
+    formatterRemovePunctuationToggle: document.getElementById(
+      "formatter-remove-punctuation-toggle",
     ),
     formatterCapitalizeToggle: document.getElementById(
       "formatter-capitalize-toggle",
@@ -277,7 +276,7 @@
   const LOG_TYPES = new Set(["info", "success", "warning", "error", "verbose"]);
 
   function writeConsoleLog(message, type) {
-    const prefix = "[AutoCaption]";
+    const prefix = "[SubtitlePilot]";
 
     if (type === "error") {
       console.error(`${prefix} ${message}`);
@@ -370,9 +369,12 @@
     if (DirectAPI && DirectAPI.normalizeFormatterOptions) {
       return DirectAPI.normalizeFormatterOptions(options);
     }
+    const removePunctuation =
+      options.removePunctuation !== undefined
+        ? options.removePunctuation !== false
+        : options.removePeriods !== false;
     return {
-      removePeriods: options.removePeriods !== false,
-      removeTrailingCommas: true,
+      removePunctuation,
       trimWhitespace: true,
       capitalizeSentences: options.capitalizeSentences === true,
     };
@@ -386,7 +388,7 @@
 
   function getFormatterOptionsFromUI() {
     return sanitizeFormatterOptions({
-      removePeriods: elements.formatterRemovePeriodsToggle?.checked,
+      removePunctuation: elements.formatterRemovePunctuationToggle?.checked,
       capitalizeSentences: elements.formatterCapitalizeToggle?.checked,
     });
   }
@@ -395,8 +397,9 @@
     const safeOptions = sanitizeFormatterOptions(options);
     state.formatterOptions = safeOptions;
 
-    if (elements.formatterRemovePeriodsToggle) {
-      elements.formatterRemovePeriodsToggle.checked = safeOptions.removePeriods;
+    if (elements.formatterRemovePunctuationToggle) {
+      elements.formatterRemovePunctuationToggle.checked =
+        safeOptions.removePunctuation;
     }
     if (elements.formatterCapitalizeToggle) {
       elements.formatterCapitalizeToggle.checked =
@@ -1061,7 +1064,7 @@
       const data = DirectAPI.getStatus();
 
       if (!state.apiReady) {
-        log("AutoCaption ready", "success");
+        log("SubtitlePilot ready", "success");
 
         // Debug paths
         try {
@@ -1829,7 +1832,7 @@
       throw new Error("Invalid Premiere project path. Please save the project first.");
     }
     const projectDir = normalizedPath.substring(0, lastSlash);
-    const outputDir = path.join(projectDir, "AutoCaption");
+    const outputDir = path.join(projectDir, "SubtitlePilot");
 
     // Ensure output directory exists
     if (!fs.existsSync(outputDir)) {
@@ -2038,7 +2041,7 @@
     }
     if (data.success && data.mode === "bin") {
       const fallbackMessage = saveSrtEnabled
-        ? "SRT imported to AutoCaption bin. Could not auto-add to timeline."
+        ? "SRT imported to SubtitlePilot bin. Could not auto-add to timeline."
         : "SRT imported to Project panel for caption creation, but could not auto-add to timeline.";
       log(fallbackMessage, "info");
       return data;
@@ -2848,7 +2851,7 @@
       });
     }
     [
-      elements.formatterRemovePeriodsToggle,
+      elements.formatterRemovePunctuationToggle,
       elements.formatterCapitalizeToggle,
     ].forEach((control) => {
       if (!control) return;
@@ -2882,7 +2885,7 @@
       try {
         if (DirectAPI) DirectAPI.cancelTranscription();
       } catch (error) {
-        console.debug("[AutoCaption] Cleanup on unload failed", error);
+        console.debug("[SubtitlePilot] Cleanup on unload failed", error);
       }
     });
     window.addEventListener("focus", () => {

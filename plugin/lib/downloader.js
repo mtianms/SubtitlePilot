@@ -1,5 +1,5 @@
 /**
- * AutoCaption - Model Downloader
+ * SubtitlePilot - Model Downloader
  * Downloads Whisper models from Hugging Face
  * Refactored to use centralized utilities and constants
  */

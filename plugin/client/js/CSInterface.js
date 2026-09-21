@@ -11,7 +11,7 @@
 
 /**
  * CSInterface - v11.2.0
- * Simplified CSInterface for AutoCaption plugin
+ * Simplified CSInterface for SubtitlePilot plugin
  */
 
 /** CSInterface SystemPath values */

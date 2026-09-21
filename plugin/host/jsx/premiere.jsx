@@ -1,5 +1,5 @@
 /**
- * AutoCaption - Premiere Pro ExtendScript
+ * SubtitlePilot - Premiere Pro ExtendScript
  * Handles direct communication with Premiere Pro API
  */
 
@@ -183,12 +183,12 @@ $._PPP_ = {
         var autoCaptionBin = null;
         for (var i = 0; i < rootItem.children.numItems; i++) {
           var child = rootItem.children[i];
-          if (child.name === "AutoCaption" && child.type === 2) {
+          if (child.name === "SubtitlePilot" && child.type === 2) {
             autoCaptionBin = child;
             break;
           }
         }
-        if (!autoCaptionBin) autoCaptionBin = rootItem.createBin("AutoCaption");
+        if (!autoCaptionBin) autoCaptionBin = rootItem.createBin("SubtitlePilot");
         importTarget = autoCaptionBin;
       }
 
@@ -197,7 +197,7 @@ $._PPP_ = {
         try {
           if (typeof projectItem.remove === "function" && projectItem.remove()) return "removed";
           if (typeof projectItem.moveBin === "function" && typeof rootItem.createBin === "function") {
-            var deleteBin = rootItem.createBin("AutoCaption Temp Delete " + new Date().getTime());
+            var deleteBin = rootItem.createBin("SubtitlePilot Temp Delete " + new Date().getTime());
             if (deleteBin && typeof deleteBin.deleteBin === "function") {
               projectItem.moveBin(deleteBin);
               return deleteBin.deleteBin() ? "removed_via_temp_bin" : "temp_bin_delete_returned_false";

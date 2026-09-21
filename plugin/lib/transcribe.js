@@ -1,5 +1,5 @@
 /**
- * AutoCaption - Transcription Engine
+ * SubtitlePilot - Transcription Engine
  * Runs Whisper.cpp directly using child_process
  * Works directly in CEP panel (no server needed)
  * Refactored to use centralized utilities and constants
@@ -676,6 +676,7 @@ module.exports = {
   trimSrtToMaxEndTime,
   removeNearDuplicateCaptions,
   removeTrailingEchoCaptions,
+  normalizeSrtTextLines,
 };
 
 // ============================================================================
@@ -804,7 +805,7 @@ function processSrtCaptions(
 
 /**
  * Normalize caption text without touching SRT indices or timestamps.
- * Combines period removal, leading trim, and trailing comma cleanup in one pass.
+ * Removes Unicode punctuation and normalizes whitespace when enabled.
  * @param {string} srtContent - Original SRT content
  * @returns {string} Cleaned SRT content
  */
@@ -821,24 +822,7 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
       if (timeLineIndex === -1) return block;
 
       for (let i = timeLineIndex + 1; i < lines.length; i++) {
-        let text = lines[i];
-        text = text.trim().replace(/\s+/g, " ");
-        if (formatter.removePeriods) {
-          text = text.replace(/\./g, "");
-        }
-        if (formatter.capitalizeSentences) {
-          text = capitalizeFirstLetter(text);
-        }
-        lines[i] = text;
-      }
-
-      if (formatter.removeTrailingCommas) {
-        for (let i = lines.length - 1; i > timeLineIndex; i--) {
-          if (lines[i].trim().length > 0) {
-            lines[i] = lines[i].replace(/,+\s*$/, "");
-            break;
-          }
-        }
+        lines[i] = cleanSubtitleText(lines[i], formatter);
       }
 
       return lines.join("\n");
@@ -849,8 +833,8 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
 function cleanSubtitleText(text, formatter = normalizeFormatterOptions()) {
   let cleaned = String(text || "").trim().replace(/\s+/g, " ");
 
-  if (formatter.removeTrailingCommas) {
-    cleaned = cleaned.replace(/,+\s*$/, "");
+  if (formatter.removePunctuation) {
+    cleaned = cleaned.replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
   }
 
   if (formatter.capitalizeSentences) {

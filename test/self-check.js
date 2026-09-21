@@ -20,19 +20,31 @@ function withTempDir(fn) {
 }
 
 assert.deepEqual(utils.normalizeFormatterOptions({}), {
-  removePeriods: true,
-  removeTrailingCommas: true,
+  removePunctuation: true,
   trimWhitespace: true,
   capitalizeSentences: false,
 });
 
-assert.deepEqual(utils.normalizeFormatterOptions({ removePeriods: false, capitalizeSentences: true }), {
-  removePeriods: false,
-  removeTrailingCommas: true,
+assert.deepEqual(utils.normalizeFormatterOptions({ removePunctuation: false, capitalizeSentences: true }), {
+  removePunctuation: false,
   trimWhitespace: true,
   capitalizeSentences: true,
 });
-assert.equal(utils.normalizeFormatterOptions({ removeTrailingCommas: false }).removeTrailingCommas, true);
+assert.equal(utils.normalizeFormatterOptions({ removePeriods: false }).removePunctuation, false);
+assert.equal(utils.normalizeFormatterOptions({ removePeriods: true }).removePunctuation, true);
+
+const formattedSrt = transcribe.normalizeSrtTextLines(
+  "1\n00:00:00,000 --> 00:00:02,000\nHello, world! (test).",
+  utils.normalizeFormatterOptions({ removePunctuation: true }),
+);
+assert.match(formattedSrt, /Hello world test/);
+assert.match(formattedSrt, /00:00:00,000 --> 00:00:02,000/);
+
+const preservedPunctuationSrt = transcribe.normalizeSrtTextLines(
+  "1\n00:00:00,000 --> 00:00:02,000\nHello, world!",
+  utils.normalizeFormatterOptions({ removePunctuation: false }),
+);
+assert.match(preservedPunctuationSrt, /Hello, world!/);
 assert.equal(typeof api.prepareModel, "function");
 
 const formatDeckMarkup = fs.readFileSync(

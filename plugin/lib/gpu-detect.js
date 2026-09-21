@@ -1,5 +1,5 @@
 /**
- * AutoCaption - GPU Detection
+ * SubtitlePilot - GPU Detection
  * Detects NVIDIA CUDA availability
  * Works directly in CEP panel (no server needed)
  */

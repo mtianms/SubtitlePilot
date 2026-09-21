@@ -1,5 +1,5 @@
 /**
- * AutoCaption - Utility Functions
+ * SubtitlePilot - Utility Functions
  * Shared helper functions to reduce code duplication (DRY principle)
  */
 
@@ -16,7 +16,7 @@ const logger = require("./logger");
  */
 const DOWNLOAD_CONFIG = {
   TIMEOUT_MS: 30000, // 30 seconds download timeout
-  USER_AGENT: "AutoCaption/1.0",
+  USER_AGENT: "SubtitlePilot/1.0",
 };
 
 /**
@@ -125,9 +125,13 @@ function writeFileAtomic(filePath, data, encoding = "utf8") {
 }
 
 function normalizeFormatterOptions(options = {}) {
+  const removePunctuation =
+    options.removePunctuation !== undefined
+      ? options.removePunctuation !== false
+      : options.removePeriods !== false;
+
   return {
-    removePeriods: options.removePeriods !== false,
-    removeTrailingCommas: true,
+    removePunctuation,
     trimWhitespace: true,
     capitalizeSentences: options.capitalizeSentences === true,
   };

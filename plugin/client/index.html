@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none';" />
-  <title>AutoCaption</title>
+  <title>SubtitlePilot</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 
@@ -50,7 +50,7 @@
 
         <div class="control-group" style="margin-top: 10px">
           <button type="button" id="run-diagnostics-btn" class="secondary-btn" style="width: 100%"
-            title="Checks AutoCaption local setup and reports common issues">
+            title="Checks SubtitlePilot local setup and reports common issues">
             Check Setup
           </button>
         </div>
@@ -137,7 +137,7 @@
   <div id="startup-loading" class="startup-loading" role="status" aria-live="polite" aria-atomic="true">
     <div class="startup-loading-card">
       <div class="startup-spinner" aria-hidden="true"></div>
-      <strong id="startup-loading-message">Starting AutoCaption...</strong>
+      <strong id="startup-loading-message">Starting SubtitlePilot...</strong>
     </div>
   </div>
 
@@ -146,7 +146,7 @@
     <div class="header-wrapper">
     <div class="header">
       <div class="header-left">
-        <h1>AutoCaption</h1>
+        <h1>SubtitlePilot</h1>
         <span>by <b>MTIANMS</b></span>
       </div>
       <div class="header-right">
@@ -445,9 +445,9 @@
           </div>
 
           <div class="formatter-mini-grid">
-            <label class="mini-check" title="Remove periods from subtitle text">
-              <input type="checkbox" id="formatter-remove-periods-toggle" checked />
-              <span>No dots</span>
+            <label class="mini-check" title="Remove punctuation from subtitle text">
+              <input type="checkbox" id="formatter-remove-punctuation-toggle" checked />
+              <span>Remove punctuation</span>
             </label>
             <label class="mini-check" title="Capitalize the first letter">
               <input type="checkbox" id="formatter-capitalize-toggle" />

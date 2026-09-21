@@ -1,11 +1,11 @@
 /**
- * AutoCaption - Path Configuration
+ * SubtitlePilot - Path Configuration
  * Centralized path management for the plugin
  * Works directly in CEP panel (no server needed)
  *
  * Structure:
  * - Plugin binaries (whisper, CUDA): [Extension Folder]/bin/
- * - User data (models, temp, settings): %APPDATA%/AutoCaption/
+ * - Legacy user data (models, temp, settings): %APPDATA%/AutoCaption/
  */
 
 const fs = require("fs");

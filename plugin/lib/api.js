@@ -1,5 +1,5 @@
 /**
- * AutoCaption - Direct API (No Server)
+ * SubtitlePilot - Direct API (No Server)
  * This module replaces HTTP API calls with direct function calls
  * Includes Settings Manager functionality
  * Refactored to use centralized utilities and logging

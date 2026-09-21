@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" 
-                   ExtensionBundleId="com.mtianms.autocaption" 
+                   ExtensionBundleId="com.mtianms.subtitlepilot"
                    ExtensionBundleVersion="1.0.0" 
-                   ExtensionBundleName="AutoCaption"
+                   ExtensionBundleName="SubtitlePilot"
                    Version="11.0">
     
     <ExtensionList>
-        <Extension Id="com.mtianms.autocaption.panel" Version="1.0.0"/>
+        <Extension Id="com.mtianms.subtitlepilot.panel" Version="1.0.0"/>
     </ExtensionList>
 
     <ExecutionEnvironment>
@@ -23,7 +23,7 @@
     </ExecutionEnvironment>
 
     <DispatchInfoList>
-        <Extension Id="com.mtianms.autocaption.panel">
+        <Extension Id="com.mtianms.subtitlepilot.panel">
             <DispatchInfo>
                 <Resources>
                     <MainPath>./client/index.html</MainPath>
@@ -38,7 +38,7 @@
                 </Lifecycle>
                 <UI>
                     <Type>Panel</Type>
-                    <Menu>AutoCaption</Menu>
+                    <Menu>SubtitlePilot</Menu>
                     <Geometry>
                         <Size>
                             <Height>600</Height>
