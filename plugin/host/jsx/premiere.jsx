@@ -3,8 +3,84 @@
  * Handles direct communication with Premiere Pro API
  */
 
+function autocaptionNormalizeProjectPath(value) {
+  return String(value || "").replace(/\\/g, "/").toLowerCase();
+}
+
+function autocaptionSecondsFromTime(value) {
+  var TICKS_PER_SECOND = 254016000000;
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number") return value > 1000000 ? value / TICKS_PER_SECOND : value;
+  if (typeof value === "string") {
+    var parsed = parseFloat(value);
+    if (isNaN(parsed)) return null;
+    return parsed > 1000000 ? parsed / TICKS_PER_SECOND : parsed;
+  }
+  if (value.seconds !== undefined) {
+    var seconds = parseFloat(value.seconds);
+    return isNaN(seconds) ? null : seconds;
+  }
+  if (value.ticks !== undefined) {
+    var ticks = parseFloat(value.ticks);
+    return isNaN(ticks) ? null : ticks / TICKS_PER_SECOND;
+  }
+  return null;
+}
+
+function autocaptionGetSequenceRangeInfo(seq) {
+  var fullDurationSeconds = autocaptionSecondsFromTime(seq.end);
+  if (!(fullDurationSeconds > 0)) {
+    fullDurationSeconds = autocaptionSecondsFromTime(seq.duration);
+  }
+
+  var inPointSeconds = null;
+  var outPointSeconds = null;
+  try {
+    if (typeof seq.getInPoint === "function") {
+      inPointSeconds = autocaptionSecondsFromTime(seq.getInPoint());
+    }
+    if (typeof seq.getOutPoint === "function") {
+      outPointSeconds = autocaptionSecondsFromTime(seq.getOutPoint());
+    }
+  } catch (rangeErr) {
+    inPointSeconds = null;
+    outPointSeconds = null;
+  }
+
+  var hasInOut = inPointSeconds !== null && outPointSeconds !== null &&
+    inPointSeconds >= 0 && outPointSeconds > inPointSeconds;
+  var durationSeconds = hasInOut
+    ? outPointSeconds - inPointSeconds
+    : fullDurationSeconds;
+
+  return {
+    hasInOut: hasInOut,
+    inPointSeconds: hasInOut ? inPointSeconds : 0,
+    outPointSeconds: hasInOut ? outPointSeconds : fullDurationSeconds,
+    durationSeconds: durationSeconds > 0 ? durationSeconds : null,
+    fullDurationSeconds: fullDurationSeconds > 0 ? fullDurationSeconds : null
+  };
+}
+
 $._PPP_ = {
-  exportSequenceAudio: function (expectedSequenceId, expectedProjectPath, outputPath, presetPath) {
+  getActiveSequenceContext: function () {
+    try {
+      var seq = app.project && app.project.activeSequence;
+      if (!seq) return JSON.stringify({ success: false, message: "No active sequence" });
+
+      return JSON.stringify({
+        success: true,
+        projectPath: app.project.path ? String(app.project.path) : "",
+        sequenceId: seq.sequenceID !== undefined ? String(seq.sequenceID) : "",
+        sequenceName: seq.name ? String(seq.name) : "",
+        range: autocaptionGetSequenceRangeInfo(seq)
+      });
+    } catch (e) {
+      return JSON.stringify({ success: false, message: "Exception: " + e.toString() });
+    }
+  },
+
+  exportSequenceAudio: function (expectedSequenceId, expectedProjectPath, outputPath, presetPath, useInOutRange) {
     var debugSteps = [];
     debugSteps.push("Starting exportSequenceAudio");
 
@@ -12,53 +88,23 @@ $._PPP_ = {
       var seq = app.project.activeSequence;
       if (!seq) return JSON.stringify({ success: false, message: "No active sequence" });
 
-      function normalizeProjectPath(value) {
-        return String(value || "").replace(/\\/g, "/").toLowerCase();
-      }
-
       var actualSequenceId = seq.sequenceID !== undefined ? String(seq.sequenceID) : "";
       if (!expectedSequenceId || actualSequenceId !== String(expectedSequenceId)) {
         return JSON.stringify({ success: false, message: "Active sequence changed. Please retry." });
       }
-      if (expectedProjectPath && normalizeProjectPath(app.project.path) !== normalizeProjectPath(expectedProjectPath)) {
+      if (expectedProjectPath && autocaptionNormalizeProjectPath(app.project.path) !== autocaptionNormalizeProjectPath(expectedProjectPath)) {
         return JSON.stringify({ success: false, message: "Premiere project changed. Please retry." });
       }
 
-      function secondsFromTime(value) {
-        var TICKS_PER_SECOND = 254016000000;
-        if (value === undefined || value === null) return null;
-        if (typeof value === "number") return value > 1000000 ? value / TICKS_PER_SECOND : value;
-        if (typeof value === "string") {
-          var parsed = parseFloat(value);
-          if (isNaN(parsed)) return null;
-          return parsed > 1000000 ? parsed / TICKS_PER_SECOND : parsed;
-        }
-        if (value.seconds !== undefined) {
-          var seconds = parseFloat(value.seconds);
-          return isNaN(seconds) ? null : seconds;
-        }
-        if (value.ticks !== undefined) {
-          var ticks = parseFloat(value.ticks);
-          return isNaN(ticks) ? null : ticks / TICKS_PER_SECOND;
-        }
-        return null;
-      }
-
-      function getFullSequenceRangeInfo(seq) {
-        var endSeconds = secondsFromTime(seq.end);
-        if (endSeconds !== null && endSeconds > 0) {
-          return { timelineInPointSeconds: 0, timelineDurationSeconds: endSeconds, usedInOutRange: false };
-        }
-
-        var durationSeconds = secondsFromTime(seq.duration);
-        if (durationSeconds !== null && durationSeconds > 0) {
-          return { timelineInPointSeconds: 0, timelineDurationSeconds: durationSeconds, usedInOutRange: false };
-        }
-
-        return { timelineInPointSeconds: 0, timelineDurationSeconds: null, usedInOutRange: false };
-      }
-
-      var rangeInfo = getFullSequenceRangeInfo(seq);
+      var sequenceRange = autocaptionGetSequenceRangeInfo(seq);
+      var useRange = useInOutRange === true || String(useInOutRange) === "true";
+      var usedInOutRange = useRange && sequenceRange.hasInOut;
+      var rangeInfo = {
+        timelineInPointSeconds: usedInOutRange ? sequenceRange.inPointSeconds : 0,
+        timelineDurationSeconds: usedInOutRange ? sequenceRange.durationSeconds : sequenceRange.fullDurationSeconds,
+        usedInOutRange: usedInOutRange
+      };
+      var workAreaType = usedInOutRange ? 1 : 0;
       var outFile = new File(outputPath);
       var outFsName = outFile.fsName;
 
@@ -77,6 +123,7 @@ $._PPP_ = {
 
       debugSteps.push("Out: " + outFsName);
       debugSteps.push("Preset: " + presetFsName);
+      debugSteps.push("Work area type: " + workAreaType);
 
       if (typeof seq.exportAsMediaDirect !== "function") {
         return JSON.stringify({ success: false, message: "Premiere direct export API unavailable", debug: debugSteps });
@@ -84,7 +131,7 @@ $._PPP_ = {
 
       debugSteps.push("Using Premiere exportAsMediaDirect");
       try {
-        var directResult = seq.exportAsMediaDirect(outFsName, presetFsName, 0);
+        var directResult = seq.exportAsMediaDirect(outFsName, presetFsName, workAreaType);
         if (directResult) {
           return JSON.stringify({
             success: true,
@@ -162,6 +209,11 @@ $._PPP_ = {
         }
       }
 
+      var existingTargetItems = [];
+      for (var beforeIndex = 0; beforeIndex < importTarget.children.numItems; beforeIndex++) {
+        existingTargetItems.push(importTarget.children[beforeIndex]);
+      }
+
       var importResult = app.project.importFiles([srtFile.fsName], true, importTarget, false);
       if (!importResult) return JSON.stringify({ success: false, message: "importFiles returned false", debug: debugLog });
 
@@ -172,12 +224,22 @@ $._PPP_ = {
       } catch (decodeErr) {
         debugLog.push("Filename decode skipped: " + decodeErr.toString());
       }
-      var searchNameNoExt = searchName.replace(".srt", "");
-      for (var j = 0; j < importTarget.children.numItems; j++) {
+      var searchNameNoExt = searchName.replace(/\.srt$/i, "");
+      for (var j = importTarget.children.numItems - 1; j >= 0; j--) {
         var item = importTarget.children[j];
         if (item.name === searchName || item.name === searchNameNoExt) {
-          importedItem = item;
-          break;
+          var wasAlreadyPresent = false;
+          for (var existingIndex = 0; existingIndex < existingTargetItems.length; existingIndex++) {
+            if (existingTargetItems[existingIndex] === item) {
+              wasAlreadyPresent = true;
+              break;
+            }
+          }
+          if (!wasAlreadyPresent) {
+            importedItem = item;
+            break;
+          }
+          if (!importedItem) importedItem = item;
         }
       }
 

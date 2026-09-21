@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 
 const utils = require("../plugin/lib/utils");
+const api = require("../plugin/lib/api");
 const gpu = require("../plugin/lib/gpu-detect");
 const paths = require("../plugin/lib/paths");
 const transcribe = require("../plugin/lib/transcribe");
@@ -32,12 +33,36 @@ assert.deepEqual(utils.normalizeFormatterOptions({ removePeriods: false, capital
   capitalizeSentences: true,
 });
 assert.equal(utils.normalizeFormatterOptions({ removeTrailingCommas: false }).removeTrailingCommas, true);
+assert.equal(typeof api.prepareModel, "function");
 
 const formatDeckMarkup = fs.readFileSync(
   path.join(__dirname, "..", "plugin", "client", "index.html"),
   "utf8",
 );
-assert.doesNotMatch(formatDeckMarkup, /formatter-remove-commas-toggle|No commas/);
+const transcribeSource = fs.readFileSync(
+  path.join(__dirname, "..", "plugin", "lib", "transcribe.js"),
+  "utf8",
+);
+const mainSource = fs.readFileSync(
+  path.join(__dirname, "..", "plugin", "client", "js", "main.js"),
+  "utf8",
+);
+const apiSource = fs.readFileSync(
+  path.join(__dirname, "..", "plugin", "lib", "api.js"),
+  "utf8",
+);
+assert.doesNotMatch(
+  formatDeckMarkup,
+  /formatter-remove-commas-toggle|formatter-trim-whitespace-toggle|No commas|Trim spaces/,
+);
+assert.match(formatDeckMarkup, /id="startup-loading"/);
+assert.match(formatDeckMarkup, /id="app-shell" class="app-shell hidden"/);
+assert.match(formatDeckMarkup, /id="use-in-out-toggle"/);
+assert.doesNotMatch(formatDeckMarkup, /sequence-range-status|In\/Out detected/);
+assert.doesNotMatch(transcribeSource, /\bdownloadModel\b/);
+assert.match(mainSource, /getActiveSequenceContext/);
+assert.match(mainSource, /useInOutRange/);
+assert.match(apiSource, /fs\.promises\.rm/);
 
 const settings = utils.validateSettings({ model: "base", maxWords: 7, badModel: true, device: "gpu" });
 assert.equal(settings.valid, true);
@@ -45,6 +70,7 @@ assert.equal(settings.sanitized.model, "base");
 assert.equal(settings.sanitized.maxWords, 7);
 assert.equal(settings.sanitized.badModel, true);
 assert.equal(settings.sanitized.device, "gpu");
+assert.equal(utils.validateSettings({ useInOutRange: false }).sanitized.useInOutRange, false);
 
 const invalid = utils.validateSettings({ model: "nope", maxWords: 99, device: "quantum" });
 assert.equal(invalid.valid, false);
@@ -59,9 +85,14 @@ withTempDir((dir) => {
 });
 
 assert.equal(typeof gpu.resolveNvidiaSmi, "function");
+assert.equal(typeof paths.hasCudaRuntime, "function");
 assert.equal(downloader.hasActiveDownloads(), false);
 const premiereBridge = fs.readFileSync(path.join(__dirname, "..", "plugin", "host", "jsx", "premiere.jsx"), "utf8");
 assert.match(premiereBridge, /exportAsMediaDirect/);
+assert.match(premiereBridge, /getInPoint/);
+assert.match(premiereBridge, /getOutPoint/);
+assert.match(premiereBridge, /var workAreaType = usedInOutRange \? 1 : 0/);
+assert.doesNotMatch(premiereBridge, /exportAsMediaDirect\([^\n]*, 0\)/);
 assert.doesNotMatch(premiereBridge, /\$\.sleep/);
 assert.doesNotMatch(premiereBridge, /encodeSequence|startBatch|launchEncoder/);
 
@@ -130,6 +161,25 @@ withTempDir((dir) => {
   }
   assert.equal(paths.getRuntimeStatus().complete, true);
 });
+paths.init(originalPluginDir);
+
+if (process.platform === "win32") {
+  withTempDir((dir) => {
+    for (const fileName of ["ggml-cuda.dll", "cublas64_12.dll"]) {
+      fs.writeFileSync(path.join(dir, fileName), "runtime");
+    }
+    assert.equal(paths.hasCudaRuntime(dir), false);
+    for (const fileName of [
+      "cublasLt64_12.dll",
+      "cudart64_12.dll",
+      "nvrtc64_120_0.dll",
+      "nvrtc-builtins64_124.dll",
+    ]) {
+      fs.writeFileSync(path.join(dir, fileName), "runtime");
+    }
+    assert.equal(paths.hasCudaRuntime(dir), true);
+  });
+}
 paths.init(originalPluginDir);
 
 console.log("self-check ok");

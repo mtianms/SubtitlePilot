@@ -55,7 +55,14 @@ function getSettingsFromFile() {
 
   try {
     if (fs.existsSync(paths.SETTINGS_PATH)) {
-      settingsCache = JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8"));
+      const parsed = JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8"));
+      const validation = validateSettings(parsed);
+      if (!validation.valid) {
+        logger.warn(
+          `Settings validation warnings: ${validation.errors.join(", ")}`,
+        );
+      }
+      settingsCache = validation.sanitized;
       applyLoggingSettings(settingsCache);
       return { ...settingsCache };
     }
@@ -98,16 +105,15 @@ function saveSettingsToFile(settings) {
 /**
  * Cleanup models (delete all downloaded models)
  */
-function cleanupModelsFromDisk() {
+async function cleanupModelsFromDisk() {
   if (transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads()) {
     throw new Error("Cannot delete models while a transcription or model download is active.");
   }
-  if (fs.existsSync(paths.MODELS_DIR)) {
-    fs.rmSync(paths.MODELS_DIR, { recursive: true, force: true });
-    fs.mkdirSync(paths.MODELS_DIR, { recursive: true });
-    invalidateModelsCache();
-    logger.info("All models deleted");
-  }
+  await fs.promises.rm(paths.MODELS_DIR, { recursive: true, force: true });
+  await fs.promises.mkdir(paths.MODELS_DIR, { recursive: true });
+  invalidateModelsCache();
+  logger.info("All models deleted");
+  transcribeLib.clearPreparedModels();
 }
 
 /**
@@ -162,7 +168,7 @@ function getDownloadedModelsFromDisk() {
  * @param {string} modelKey - Model key to delete
  * @returns {boolean} True if deleted
  */
-function deleteModelFromDisk(modelKey) {
+async function deleteModelFromDisk(modelKey) {
   if (!MODEL_INFO[modelKey]) {
     logger.warn(`Rejected unknown model delete request: ${modelKey}`);
     return false;
@@ -176,8 +182,9 @@ function deleteModelFromDisk(modelKey) {
   const modelPath = path.join(paths.MODELS_DIR, `ggml-${modelKey}.bin`);
 
   if (fs.existsSync(modelPath)) {
-    fs.unlinkSync(modelPath);
+    await fs.promises.unlink(modelPath);
     invalidateModelsCache();
+    transcribeLib.invalidatePreparedModel(modelKey);
     logger.info(`Model deleted: ${modelKey}`);
     return true;
   }
@@ -515,6 +522,18 @@ const DirectAPI = {
   },
 
   /**
+   * Verify the selected model during plugin startup without downloading it.
+   * @param {string} modelKey - Model key
+   * @param {function} onProgress - Progress callback
+   * @param {function} onStatus - Status callback
+   * @returns {Promise<object>} Model readiness result
+   */
+  async prepareModel(modelKey, onProgress, onStatus, options = {}) {
+    paths.ensureDirectories();
+    return transcribeLib.prepareModel(modelKey, onProgress, onStatus, undefined, options);
+  },
+
+  /**
    * POST /api/transcribe
    * @param {object} options - Transcription options
    * @param {function} onProgress - Progress callback
@@ -557,8 +576,8 @@ const DirectAPI = {
    * POST /api/cleanup/models
    * @returns {object} Cleanup result
    */
-  cleanupModels() {
-    cleanupModelsFromDisk();
+  async cleanupModels() {
+    await cleanupModelsFromDisk();
     return { success: true, message: "All models deleted" };
   },
 
@@ -575,8 +594,8 @@ const DirectAPI = {
    * @param {string} modelKey - Model key to delete
    * @returns {object} Delete result
    */
-  deleteModel(modelKey) {
-    const deleted = deleteModelFromDisk(modelKey);
+  async deleteModel(modelKey) {
+    const deleted = await deleteModelFromDisk(modelKey);
     const busy = transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads();
     return {
       success: deleted,
@@ -617,6 +636,7 @@ const DirectAPI = {
     paths.ensureDirectories();
     await downloader.downloadModel(modelKey, paths.MODELS_DIR, onProgress);
     invalidateModelsCache();
+    transcribeLib.markModelReady(modelKey);
     return { success: true };
   },
 

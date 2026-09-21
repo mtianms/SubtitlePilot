@@ -161,11 +161,30 @@ function hasWhisper() {
   return getRuntimeStatus().complete;
 }
 
+function hasCudaRuntime(binDir = BIN_DIR) {
+  if (!IS_WINDOWS) {
+    return fs.existsSync(path.join(binDir, "libggml-cuda.so")) ||
+      fs.existsSync(path.join(binDir, "libggml-cuda.dylib"));
+  }
+
+  let files;
+  try {
+    files = fs.readdirSync(binDir);
+  } catch (error) {
+    return false;
+  }
+
+  const hasFile = (pattern) => files.some((fileName) => pattern.test(fileName));
+  return hasFile(/^ggml-cuda\.dll$/i) &&
+    hasFile(/^cublas64_.*\.dll$/i) &&
+    hasFile(/^cublasLt64_.*\.dll$/i) &&
+    hasFile(/^cudart64_.*\.dll$/i) &&
+    hasFile(/^nvrtc64_.*\.dll$/i) &&
+    hasFile(/^nvrtc-builtins64_.*\.dll$/i);
+}
+
 function hasCuda() {
-  const current = IS_WINDOWS
-    ? fs.existsSync(path.join(BIN_DIR, "ggml-cuda.dll"))
-    : fs.existsSync(path.join(BIN_DIR, "libggml-cuda.so")) ||
-      fs.existsSync(path.join(BIN_DIR, "libggml-cuda.dylib"));
+  const current = hasCudaRuntime();
   if (cudaAvailableCache !== current) cudaAvailableCache = current;
   return cudaAvailableCache;
 }
@@ -232,6 +251,7 @@ module.exports = {
   findWhisperBinary,
   getRuntimeStatus,
   hasWhisper,
+  hasCudaRuntime,
   hasCuda,
   getModelPath,
   getPathsInfo,

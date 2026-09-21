@@ -7,6 +7,7 @@
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const paths = require("./paths");
 
 const GPU_CACHE_TTL_MS = 30000;
 const NVIDIA_SMI_TIMEOUT_MS = 5000;
@@ -122,10 +123,7 @@ function getGpuStatusString() {
 function getBestWhisperBinary(binDir, preferGpu = true) {
   const cacheKey = path.resolve(binDir);
   let cached = binaryCache.get(cacheKey);
-  const expectedCudaFiles = process.platform === "win32"
-    ? ["ggml-cuda.dll"]
-    : ["libggml-cuda.so", "libggml-cuda.dylib"];
-  const hasCuda = expectedCudaFiles.some((fileName) => fs.existsSync(path.join(binDir, fileName)));
+  const hasCuda = paths.hasCudaRuntime(binDir);
   if (
     !cached ||
     !cached.whisperPath ||

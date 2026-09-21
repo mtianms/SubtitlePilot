@@ -10,5 +10,4 @@ runtime.zip
 coverage/
 .DS_Store
 Thumbs.db
-.agents/
 skills-lock.json

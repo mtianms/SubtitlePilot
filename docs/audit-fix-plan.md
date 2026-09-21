@@ -27,18 +27,20 @@ Memperbaiki temuan audit project AutoCaption dengan prioritas bug yang berdampak
 - Settings manualDevice=true, device=gpu, GPU unavailable → UI fallback CPU.
 - Settings manualDevice=false → device auto.
 
-### 2. Export audio pakai in/out range, import caption selalu di timeline 0
+### 2. Export audio pakai in/out range, import caption selalu di timeline 0 — Selesai
 
 **File:** `plugin/client/js/main.js`, `plugin/host/jsx/premiere.jsx`
 
 **Masalah:**
-Audio export memakai `ENCODE_IN_TO_OUT` saat in/out marker ada, tapi `seq.createCaptionTrack(importedItem, 0)` selalu menaruh caption di 0 detik.
+Masalah awalnya adalah range export dan offset import belum memiliki satu sumber kebenaran.
 
 **Rencana fix:**
 1. Return `timelineInPointSeconds` dari export script bersama `timelineDurationSeconds`.
 2. Di `exportSequenceAudio()`, teruskan `timelineInPointSeconds` ke `runTranscription()`/import metadata.
 3. Di `importSrtToTimeline()`, gunakan start time tersebut saat memanggil `seq.createCaptionTrack(importedItem, startTime)`.
 4. Pastikan fallback inline dan JSX bridge memakai logika sama, atau setelah refactor Prioritas 2 pakai satu sumber saja.
+
+Implementasi sekarang memakai `getActiveSequenceContext()` dan checkbox `Use Sequence In/Out`. JSX membaca marker sequence, memilih full sequence atau work area In/Out, lalu mengembalikan durasi serta offset untuk import caption.
 
 **Verifikasi:**
 - Sequence tanpa in/out → caption mulai 0.
@@ -69,12 +71,12 @@ Script menganggap runtime terpasang jika `bin\whisper.dll` ada, padahal app butu
 - Only `whisper.dll` exists → script download/extract ulang.
 - Corrupt zip/extract fail → script exit 1, tidak print success.
 
-### 4. Progress callback throw bisa bikin proses orphan / promise macet
+### 4. Progress callback throw bisa bikin proses orphan / promise macet — Selesai
 
 **File:** `plugin/lib/transcribe.js`
 
 **Masalah:**
-`progress(...)` dipanggil di `setInterval` tanpa try/catch. Jika callback UI throw, exception keluar dari interval dan tidak masuk cleanup promise.
+Callback progress interval sekarang ditangani di dalam lifecycle child process; error mematikan process dan me-reject promise sekali.
 
 **Rencana fix:**
 1. Tambah helper `safeProgress(progress, ...args)`.
@@ -95,7 +97,7 @@ Script menganggap runtime terpasang jika `bin\whisper.dll` ada, padahal app butu
 
 ## Prioritas 2 — Refactor agar bug tidak muncul ulang
 
-### 5. Hapus duplikasi export ExtendScript
+### 5. Hapus duplikasi export ExtendScript — Selesai
 
 **File:** `plugin/client/js/main.js`, `plugin/host/jsx/premiere.jsx`
 
@@ -114,7 +116,7 @@ Script menganggap runtime terpasang jika `bin\whisper.dll` ada, padahal app butu
 - JSX load gagal → error jelas, tidak fallback ke logic berbeda.
 - Export behavior konsisten di semua install.
 
-### 6. Pindahkan import SRT inline ExtendScript ke JSX bridge
+### 6. Pindahkan import SRT inline ExtendScript ke JSX bridge — Selesai
 
 **File:** `plugin/client/js/main.js`, `plugin/host/jsx/premiere.jsx`
 
@@ -133,7 +135,7 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 - Save SRT off → project item cleanup tetap jalan setelah caption track sukses.
 - Failed createCaptionTrack → SRT tetap tersedia sesuai mode.
 
-### 7. Satukan formatter option normalization
+### 7. Satukan formatter option normalization — Selesai
 
 **File:** `plugin/client/js/main.js`, `plugin/lib/transcribe.js`, `plugin/lib/utils.js`
 
@@ -152,7 +154,7 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 
 ## Prioritas 3 — UX/cleanup
 
-### 8. Hidupkan ETA display atau hapus dead code
+### 8. Hidupkan ETA display atau hapus dead code — Selesai
 
 **File:** `plugin/client/js/main.js`
 
@@ -191,11 +193,13 @@ Import SRT, create caption track, cleanup project item ditulis sebagai inline st
 
 ## Checklist final
 
-- [ ] `setup.bat` fail jika runtime incomplete.
-- [ ] Manual GPU setting tidak berubah ke CPU saat GPU tersedia.
-- [ ] In/out sequence captions masuk di posisi timeline benar.
-- [ ] Progress callback error tidak menyisakan process aktif.
-- [ ] Export audio logic hanya satu sumber.
-- [ ] Import SRT logic ada di JSX bridge, bukan inline UI string.
-- [ ] Formatter normalization satu helper.
-- [ ] ETA tampil atau dead code dihapus.
+- [x] `setup.bat` fail jika runtime incomplete.
+- [x] Manual GPU setting tidak berubah ke CPU saat GPU tersedia.
+- [x] In/out sequence captions masuk di posisi timeline benar dan bisa dimatikan dari UI.
+- [x] Progress callback error tidak menyisakan process aktif.
+- [x] Export audio logic hanya satu sumber.
+- [x] Import SRT logic ada di JSX bridge, bukan inline UI string.
+- [x] Formatter normalization satu helper.
+- [x] ETA tampil atau dead code dihapus.
+- [x] Startup model check tidak mengulang checksum besar; checksum diverifikasi saat transkripsi.
+- [x] Penghapusan model memakai operasi async.

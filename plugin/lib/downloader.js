@@ -409,12 +409,16 @@ function replaceFileWithRollback(tempPath, finalPath) {
  * Check if model is downloaded
  * @param {string} modelName - Model name to check
  * @param {string} modelsDir - Models directory
- * @returns {Promise<boolean>} True if model exists and matches its checksum
+ * @param {object} [options] - Verification options
+ * @param {boolean} [options.verifyChecksum=true] - Whether to hash the file
+ * @returns {Promise<boolean>} True if model exists and passes requested checks
  */
-async function isModelDownloaded(modelName, modelsDir) {
+async function isModelDownloaded(modelName, modelsDir, options = {}) {
   const modelPath = path.join(modelsDir, `ggml-${modelName}.bin`);
   const expectedSize = MODEL_INFO[modelName]?.expectedSize || null;
   if (!fs.existsSync(modelPath) || !isModelSizeValid(modelPath, expectedSize)) return false;
+
+  if (options.verifyChecksum === false) return true;
 
   const expectedSha256 = MODEL_SHA256[modelName];
   if (!expectedSha256) return true;

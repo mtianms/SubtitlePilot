@@ -11,7 +11,6 @@ const path = require("path");
 const paths = require("./paths");
 const { getBestWhisperBinary } = require("./gpu-detect");
 const {
-  downloadModel,
   isModelDownloaded,
   cancelModelDownload,
   cancelAllDownloads,
@@ -24,15 +23,26 @@ const {
   TRANSCRIBE_CONFIG,
   writeFileAtomic,
   normalizeFormatterOptions,
+  MODEL_INFO,
 } = require("./utils");
 
 // Active transcription processes
 const activeProcesses = new Map();
+const modelReadiness = new Map();
 
 function appendLimited(buffer, chunk, maxBytes) {
   const next = buffer + chunk;
   if (next.length <= maxBytes) return next;
   return next.slice(next.length - maxBytes);
+}
+
+function getModelFingerprint(model) {
+  try {
+    const stats = fs.statSync(paths.getModelPath(model));
+    return `${stats.size}:${stats.mtimeMs}`;
+  } catch (error) {
+    return "missing";
+  }
 }
 
 /**
@@ -41,6 +51,70 @@ function appendLimited(buffer, chunk, maxBytes) {
  */
 function generateJobId() {
   return `job_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+}
+
+/**
+ * Check model readiness without downloading it; checksum verification is optional.
+ * @param {string} model - Model name
+ * @param {function|null} onProgress - Progress callback
+ * @param {function|null} onStatus - Status callback
+ * @param {function} shouldCancel - Cancellation predicate
+ * @param {object} [options] - Verification options
+ * @returns {Promise<object>} Model readiness result
+ */
+async function prepareModel(
+  model,
+  onProgress = null,
+  onStatus = null,
+  shouldCancel = () => false,
+  options = {},
+) {
+  if (!MODEL_INFO[model]) {
+    throw new Error(`Invalid model name: ${model}`);
+  }
+
+  const requireVerification = options.verifyChecksum !== false;
+  const fingerprint = getModelFingerprint(model);
+  const cached = modelReadiness.get(model);
+  if (
+    cached &&
+    cached.fingerprint === fingerprint &&
+    (!requireVerification || cached.verified)
+  ) {
+    if (onProgress) {
+      onProgress(40, cached.ready ? "Model ready" : "Model unavailable");
+    }
+    return { ...cached, cached: true };
+  }
+
+  if (shouldCancel()) throw new Error("Transcription cancelled");
+  if (onStatus) onStatus(`Checking model: ${model}`);
+  if (onProgress) onProgress(5, "Checking model...");
+
+  const ready = await isModelDownloaded(model, paths.MODELS_DIR, {
+    verifyChecksum: requireVerification,
+  });
+  const currentFingerprint = getModelFingerprint(model);
+  const result = {
+    success: ready,
+    ready,
+    model,
+    verified: ready && requireVerification,
+    fingerprint: currentFingerprint,
+  };
+  modelReadiness.set(model, result);
+
+  if (!ready) {
+    if (onStatus) onStatus(`Model not downloaded: ${model}`);
+    if (onProgress) onProgress(40, "Model unavailable");
+    return result;
+  }
+
+  if (onStatus) {
+    onStatus(`${requireVerification ? "Model verified" : "Model ready"}: ${model}`);
+  }
+  if (onProgress) onProgress(40, "Model ready");
+  return result;
 }
 
 /**
@@ -80,13 +154,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
 
   const status = onStatus || ((msg) => logger.info(msg));
   const progress = onProgress || (() => {});
-  const reportProgress = (...args) => {
-    try {
-      progress(...args);
-    } catch (error) {
-      logger.warn(`Progress callback failed: ${error.message}`);
-    }
-  };
+  const reportProgress = (...args) => progress(...args);
   const jobId = generateJobId();
 
   // ponytail: one transcription at a time; Whisper/model files are shared and
@@ -118,26 +186,19 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       throw new Error(`Whisper runtime is incomplete.${detail}`);
     }
 
-    // Step 1: Check/download model
-    status(`Checking model: ${model}`);
-    reportProgress(5, "Checking model...");
-
-    if (!(await isModelDownloaded(model, paths.MODELS_DIR))) {
-      status(`Downloading model: ${model}...`);
-      logger.info(`Model not found, downloading: ${model}`);
-      await downloadModel(
-        model,
-        paths.MODELS_DIR,
-        (percent, downloaded, total) => {
-          const adjustedPercent = 5 + Math.round(percent * 0.35);
-          reportProgress(adjustedPercent, `Downloading Model: ${percent}%`);
-        },
+    // Step 1: Verify the model before Whisper starts; this is the integrity gate.
+    const modelResult = await prepareModel(
+      model,
+      reportProgress,
+      status,
+      () => jobState.cancelled,
+      { verifyChecksum: true },
+    );
+    if (!modelResult.ready) {
+      throw new Error(
+        `Model "${model}" is not downloaded. Use the model dropdown to download it first.`,
       );
-      if (jobState.cancelled) throw new Error("Transcription cancelled");
-      status("Model download complete!");
-      logger.info("Model download complete");
     }
-    reportProgress(40, "Model ready");
 
     // Step 2: Get whisper binary
     status("Preparing transcription...");
@@ -581,8 +642,32 @@ function isModelActive(modelName) {
   return false;
 }
 
+function markModelReady(modelName) {
+  if (MODEL_INFO[modelName]) {
+    modelReadiness.set(modelName, {
+      success: true,
+      ready: true,
+      model: modelName,
+      verified: true,
+      fingerprint: getModelFingerprint(modelName),
+    });
+  }
+}
+
+function invalidatePreparedModel(modelName) {
+  modelReadiness.delete(modelName);
+}
+
+function clearPreparedModels() {
+  modelReadiness.clear();
+}
+
 module.exports = {
   transcribe,
+  prepareModel,
+  markModelReady,
+  invalidatePreparedModel,
+  clearPreparedModels,
   cancelTranscription,
   cancelAll,
   getActiveJobs,
@@ -737,11 +822,7 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
 
       for (let i = timeLineIndex + 1; i < lines.length; i++) {
         let text = lines[i];
-        if (formatter.trimWhitespace) {
-          text = text.trim().replace(/\s+/g, " ");
-        } else {
-          text = text.trimStart();
-        }
+        text = text.trim().replace(/\s+/g, " ");
         if (formatter.removePeriods) {
           text = text.replace(/\./g, "");
         }
@@ -766,9 +847,7 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
 }
 
 function cleanSubtitleText(text, formatter = normalizeFormatterOptions()) {
-  let cleaned = formatter.trimWhitespace
-    ? String(text || "").trim().replace(/\s+/g, " ")
-    : String(text || "").trimStart();
+  let cleaned = String(text || "").trim().replace(/\s+/g, " ");
 
   if (formatter.removeTrailingCommas) {
     cleaned = cleaned.replace(/,+\s*$/, "");

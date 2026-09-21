@@ -76,7 +76,9 @@ AutoCaption mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, 
 6. Pilih bahasa atau biarkan `Auto Detect`.
 7. Atur format subtitle bila perlu.
 8. Klik `Transcribe Sequence`.
-9. Tunggu export audio, download model bila belum ada, transkripsi, lalu import caption.
+9. Jika model belum tersedia, klik model pada dropdown untuk mengunduhnya.
+10. Pilih `Use Sequence In/Out` bila hanya ingin memproses range In/Out yang terdeteksi.
+11. Klik `Transcribe Sequence`, lalu tunggu export audio, transkripsi, dan import caption.
 
 Output SRT disimpan di folder project Premiere:
 
@@ -99,6 +101,7 @@ Buka tombol Settings di kanan atas panel.
 | Storage Management | Hapus model yang sudah di-download |
 | Diagnostics | Cek folder, binary, CUDA, GPU, model, dan JSX bridge |
 | Manual Device Selection | Paksa GPU atau CPU |
+| Use Sequence In/Out | Gunakan marker In/Out sequence bila terdeteksi; jika mati, proses full sequence |
 | Verbose Logging | Tampilkan log teknis detail |
 | System Logs | Lihat proses dan error |
 
@@ -124,7 +127,7 @@ Data user disimpan di:
 | Medium | 1.5 GB | Akurat, lebih lambat |
 | Large | 3 GB | Paling akurat, paling berat |
 
-Model di-download otomatis dari Hugging Face saat pertama kali dipakai. File model disimpan di `%APPDATA%\AutoCaption\models`.
+Model di-download dari Hugging Face melalui dropdown model. Startup hanya mengecek ukuran file; checksum penuh diverifikasi saat transkripsi dimulai. File model disimpan di `%APPDATA%\AutoCaption\models`.
 
 ## Runtime Whisper
 
@@ -143,7 +146,7 @@ Runtime juga wajib memiliki:
 - `ggml-base.dll`
 - `ggml-cpu.dll`
 
-CUDA dianggap tersedia bila `plugin/bin/ggml-cuda.dll` ada.
+CUDA dianggap tersedia bila `plugin/bin/` memiliki `ggml-cuda.dll` beserta DLL CUDA pendukungnya. Jika tidak lengkap, plugin memakai mode CPU.
 
 ## Struktur Project
 

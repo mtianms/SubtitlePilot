@@ -136,6 +136,9 @@
     apiReady: apiReady,
     setupComplete: false,
     setupInProgress: false,
+    startupReady: false,
+    startupFailed: false,
+    modelReady: false,
     currentJobId: null,
     selectedModel: "base",
 
@@ -144,6 +147,8 @@
     manualDeviceEnabled: false,
     verboseLogging: false,
     saveSrtEnabled: true,
+    useInOutRange: true,
+    sequenceRange: null,
     formatterOptions: {
       removePeriods: true,
       removeTrailingCommas: true,
@@ -166,6 +171,11 @@
   // ========================================================================
 
   const elements = {
+    // Startup
+    startupLoading: document.getElementById("startup-loading"),
+    startupLoadingMessage: document.getElementById("startup-loading-message"),
+    appShell: document.getElementById("app-shell"),
+
     // Header
     serverIndicator: document.getElementById("server-indicator"),
     serverStatusText: document.getElementById("server-status-text"),
@@ -185,11 +195,9 @@
     verboseLoggingToggle: document.getElementById("verbose-logging-toggle"),
     manualDeviceToggle: document.getElementById("manual-device-toggle"),
     saveSrtToggle: document.getElementById("save-srt-toggle"),
+    useInOutToggle: document.getElementById("use-in-out-toggle"),
     formatterRemovePeriodsToggle: document.getElementById(
       "formatter-remove-periods-toggle",
-    ),
-    formatterTrimWhitespaceToggle: document.getElementById(
-      "formatter-trim-whitespace-toggle",
     ),
     formatterCapitalizeToggle: document.getElementById(
       "formatter-capitalize-toggle",
@@ -227,6 +235,38 @@
 
   let activeConfirmCancel = null;
   let settingsReturnFocus = null;
+
+  function updateStartupLoading(message) {
+    if (elements.startupLoadingMessage && message) {
+      elements.startupLoadingMessage.textContent = message;
+    }
+  }
+
+  function finishStartupLoading() {
+    if (elements.appShell) {
+      elements.appShell.classList.remove("hidden");
+      elements.appShell.setAttribute("aria-hidden", "false");
+    }
+    if (elements.startupLoading) {
+      elements.startupLoading.classList.add("hidden");
+    }
+  }
+
+  function updateModelAvailabilityUI() {
+    if (!state.startupReady || state.startupFailed || !state.setupComplete) {
+      return;
+    }
+
+    elements.serverIndicator.className = state.modelReady
+      ? "indicator online"
+      : "indicator offline";
+    elements.serverStatusText.textContent = state.modelReady
+      ? "Ready"
+      : "Model required";
+    elements.serverStatusText.className = state.modelReady
+      ? "status-text online"
+      : "status-text offline";
+  }
 
   // ========================================================================
   // Logging
@@ -333,7 +373,7 @@
     return {
       removePeriods: options.removePeriods !== false,
       removeTrailingCommas: true,
-      trimWhitespace: options.trimWhitespace !== false,
+      trimWhitespace: true,
       capitalizeSentences: options.capitalizeSentences === true,
     };
   }
@@ -347,7 +387,6 @@
   function getFormatterOptionsFromUI() {
     return sanitizeFormatterOptions({
       removePeriods: elements.formatterRemovePeriodsToggle?.checked,
-      trimWhitespace: elements.formatterTrimWhitespaceToggle?.checked,
       capitalizeSentences: elements.formatterCapitalizeToggle?.checked,
     });
   }
@@ -358,10 +397,6 @@
 
     if (elements.formatterRemovePeriodsToggle) {
       elements.formatterRemovePeriodsToggle.checked = safeOptions.removePeriods;
-    }
-    if (elements.formatterTrimWhitespaceToggle) {
-      elements.formatterTrimWhitespaceToggle.checked =
-        safeOptions.trimWhitespace;
     }
     if (elements.formatterCapitalizeToggle) {
       elements.formatterCapitalizeToggle.checked =
@@ -576,6 +611,9 @@
       // Update hidden input
       elements.modelSelect.value = value;
       state.selectedModel = value;
+      state.modelReady = getDownloadedModelsSnapshot().some(
+        (model) => model.key === value,
+      );
       saveSetting("model", value);
 
       // Update selected display
@@ -592,6 +630,10 @@
 
       setDropdownOpen(elements.modelDropdown, elements.modelSelected, false);
       elements.modelSelected.focus();
+      updateModelAvailabilityUI();
+      if (state.startupReady && state.setupComplete) {
+        setButtonState("ready");
+      }
       logVerbose(`Model: ${name}`);
     };
 
@@ -1067,16 +1109,31 @@
     // Update indicator and status text
     if (ready) {
       const setupReady = !statusData?.setup || statusData.setup.isComplete;
-      elements.serverIndicator.className = "indicator online";
-      elements.serverStatusText.textContent = setupReady
-        ? "Ready"
-        : "Setup required";
-      elements.serverStatusText.className = "status-text online";
+      const startupReady = state.startupReady;
+      elements.serverIndicator.className = startupReady
+        ? state.startupFailed
+          ? "indicator offline"
+          : "indicator online"
+        : "indicator loading";
+      elements.serverStatusText.textContent = !startupReady
+          ? "Starting..."
+          : state.startupFailed
+            ? "Model unavailable"
+            : setupReady
+              ? state.modelReady
+                ? "Ready"
+                : "Model required"
+              : "Setup required";
+      elements.serverStatusText.className =
+        startupReady && !state.startupFailed && setupReady && state.modelReady
+          ? "status-text online"
+          : "status-text offline";
 
       // Enable controls ONLY if not busy
       if (!state.currentJobId && !state.setupInProgress && !state.isExporting) {
         setControlsDisabled(false);
-        elements.transcribeBtn.disabled = !setupReady;
+        elements.transcribeBtn.disabled =
+          !setupReady || !startupReady || !state.modelReady;
       }
 
       // Log GPU status only once and update device selector
@@ -1158,9 +1215,17 @@
         setControlsDisabled(true);
         break;
       case "ready":
-        elements.transcribeBtn.disabled = false;
+        elements.transcribeBtn.disabled =
+          !state.apiReady ||
+          !state.setupComplete ||
+          !state.startupReady ||
+          !state.modelReady;
         elements.transcribeBtn.classList.remove("loading");
-        if (btnText) btnText.textContent = "Transcribe Sequence";
+        if (btnText) {
+          btnText.textContent = elements.transcribeBtn.disabled
+            ? text || (state.modelReady ? "Preparing..." : "Download model first")
+            : "Transcribe Sequence";
+        }
         elements.cancelBtn.classList.add("hidden");
         setControlsDisabled(false);
         break;
@@ -1214,7 +1279,9 @@
     } finally {
       state.setupInProgress = false;
       setButtonState(
-        state.apiReady && state.setupComplete ? "ready" : "disabled",
+        state.apiReady && state.setupComplete && state.startupReady
+          ? "ready"
+          : "disabled",
         state.setupComplete ? null : "Setup required",
       );
     }
@@ -1291,6 +1358,14 @@
       setButtonState("disabled", "Plugin not ready");
       return;
     }
+    if (!state.startupReady) {
+      log("Plugin is still starting. Please wait...", "warning");
+      return;
+    }
+    if (!state.modelReady) {
+      log("Download the selected model from the model dropdown first.", "warning");
+      return;
+    }
     if (state.setupInProgress) {
       log("Setup is in progress. Please wait...", "warning");
       return;
@@ -1319,23 +1394,9 @@
         return;
       }
 
-      const csInterface = new CSInterface();
-      const sequenceContextResult = await evalScriptWithTimeout(
-        csInterface,
-        '(function(){var s=app.project && app.project.activeSequence; return JSON.stringify(s ? {success:true,projectPath:app.project.path ? String(app.project.path) : "",sequenceId:s.sequenceID !== undefined ? String(s.sequenceID) : "",sequenceName:s.name ? String(s.name) : ""} : {success:false,message:"No active sequence"});})()',
-        15000,
-      );
+      const sequenceContext = await getActiveSequenceContext();
       if (state.cancelRequested) {
         throw new Error("Transcription cancelled");
-      }
-      if (isEvalScriptFailure(sequenceContextResult)) {
-        throw new Error("Premiere bridge failed while reading the active sequence.");
-      }
-      let sequenceContext;
-      try {
-        sequenceContext = JSON.parse(sequenceContextResult || "{}");
-      } catch (error) {
-        throw new Error("Premiere returned an invalid active sequence context.");
       }
       if (!sequenceContext.success || !sequenceContext.sequenceName) {
         throw new Error("No active sequence found. Please open a sequence.");
@@ -1344,6 +1405,7 @@
         throw new Error("Premiere did not provide a stable sequence ID. Please update Premiere Pro.");
       }
       const sequenceName = sequenceContext.sequenceName;
+      state.sequenceRange = sequenceContext.range || null;
 
       log(`Transcribing: ${sequenceName}`, "info");
 
@@ -1358,6 +1420,8 @@
         projectPath,
         sequenceName,
         sequenceContext.sequenceId,
+        state.useInOutRange,
+        sequenceContext.range,
       );
       pendingAudioPath = exportResult && exportResult.audioPath;
       const audioPath =
@@ -1385,6 +1449,11 @@
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       if (!message.toLowerCase().includes("cancelled")) {
+        if (message.toLowerCase().includes("is not downloaded")) {
+          state.modelReady = false;
+          updateModelAvailabilityUI();
+          refreshModelUIs(true);
+        }
         log("Transcription failed", "error");
         logVerbose(message);
       }
@@ -1394,7 +1463,9 @@
       state.isExporting = false;
       if (!state.currentJobId && !state.setupInProgress) {
         setButtonState(
-          state.apiReady && state.setupComplete ? "ready" : "disabled",
+          state.apiReady && state.setupComplete && state.startupReady
+            ? "ready"
+            : "disabled",
           state.setupComplete ? null : "Setup required",
         );
       }
@@ -1476,7 +1547,53 @@
     return false;
   }
 
-  async function exportSequenceAudio(projectPath, sequenceName, sequenceId) {
+  async function getActiveSequenceContext() {
+    if (!(await ensureJSXLoaded())) {
+      throw new Error("Premiere bridge failed to load.");
+    }
+
+    const csInterface = new CSInterface();
+    const result = await evalScriptWithTimeout(
+      csInterface,
+      `(typeof $._PPP_ !== 'undefined' && $._PPP_.getActiveSequenceContext) ? $._PPP_.getActiveSequenceContext() : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`,
+      15000,
+    );
+    if (isEvalScriptFailure(result)) {
+      throw new Error("Premiere bridge failed while reading the active sequence.");
+    }
+
+    try {
+      return JSON.parse(result || "{}");
+    } catch (error) {
+      throw new Error("Premiere returned an invalid active sequence context.");
+    }
+  }
+
+  async function refreshSequenceRangeUI() {
+    if (!state.startupReady || state.isExporting) return;
+
+    try {
+      const context = await getActiveSequenceContext();
+      state.sequenceRange = context && context.success ? context.range || null : null;
+    } catch (error) {
+      state.sequenceRange = null;
+      logVerbose(`Sequence range check skipped: ${error.message}`);
+    }
+  }
+
+  function getExportRangeMetadata(sequenceRange, useInOutRange) {
+    const range = sequenceRange || {};
+    const useRange = Boolean(useInOutRange && range.hasInOut);
+    const duration = useRange ? range.durationSeconds : range.fullDurationSeconds;
+    return {
+      timelineDurationSeconds: Number.isFinite(Number(duration)) ? Number(duration) : null,
+      timelineInPointSeconds: useRange ? Number(range.inPointSeconds) || 0 : 0,
+      usedInOutRange: useRange,
+    };
+  }
+
+  async function exportSequenceAudio(projectPath, sequenceName, sequenceId, useInOutRange, sequenceRange) {
+    const fallbackMeta = getExportRangeMetadata(sequenceRange, useInOutRange);
     const jsxLoaded = await ensureJSXLoaded();
     if (!jsxLoaded) {
       log("Premiere bridge failed to load", "error");
@@ -1519,7 +1636,7 @@
       logVerbose(`Using Preset: ${safePresetArg}`);
       logVerbose(`Output: ${outputWav}`);
 
-      const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceId)}, ${toJsxString(projectPath)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
+      const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceId)}, ${toJsxString(projectPath)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}, ${useInOutRange ? "true" : "false"}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
       let result;
       try {
         result = await evalScriptWithTimeout(csInterface, script, EXPORT_EVAL_TIMEOUT_MS);
@@ -1528,27 +1645,8 @@
         result = "EvalScript error.";
       }
 
-      if (isEvalScriptFailure(result)) {
-        logVerbose("Export script returned error, checking file...");
-        const stats = await waitForFileReady(outputWav, fs, 30 * 60 * 1000);
-        if (stats) {
-          logVerbose(
-            `Export succeeded despite script error (${formatMB(stats.size)}MB)`,
-          );
-          return {
-            success: true,
-            audioPath: outputWav,
-            timelineDurationSeconds: null,
-            timelineInPointSeconds: 0,
-            usedInOutRange: false,
-          };
-        }
-        log("Audio export failed", "error");
-        return { success: false, audioPath: outputWav };
-      }
-
       return new Promise((resolve) =>
-        handleExportResult(result, outputWav, fs, resolve),
+        handleExportResult(result, outputWav, fs, resolve, fallbackMeta),
       );
     } catch (e) {
       log("Export preparation failed", "error");
@@ -1626,18 +1724,19 @@
     });
   }
 
-  function handleExportResult(result, outputWav, fs, resolve) {
+  function handleExportResult(result, outputWav, fs, resolve, fallbackMeta = {}) {
     // Helper to check if file actually exists (export might succeed even if script returns error)
     const resolveIfReady = (stats, data = null) => {
       if (!stats) return false;
       logVerbose(`Export file found: ${formatMB(stats.size)}MB`);
+      const metadata = data || fallbackMeta;
       const timelineDurationSeconds =
-        data && Number.isFinite(Number(data.timelineDurationSeconds))
-          ? Number(data.timelineDurationSeconds)
+        metadata && Number.isFinite(Number(metadata.timelineDurationSeconds))
+          ? Number(metadata.timelineDurationSeconds)
           : null;
       const timelineInPointSeconds =
-        data && Number.isFinite(Number(data.timelineInPointSeconds))
-          ? Number(data.timelineInPointSeconds)
+        metadata && Number.isFinite(Number(metadata.timelineInPointSeconds))
+          ? Number(metadata.timelineInPointSeconds)
           : 0;
       if (timelineDurationSeconds) {
         logVerbose(
@@ -1652,7 +1751,7 @@
         audioPath: outputWav,
         timelineDurationSeconds,
         timelineInPointSeconds,
-        usedInOutRange: !!(data && data.usedInOutRange),
+        usedInOutRange: !!(metadata && metadata.usedInOutRange),
       });
       return true;
     };
@@ -1661,7 +1760,7 @@
     if (isEvalScriptFailure(result) || !result) {
       logVerbose("Script returned error, checking if file exists anyway...");
       waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
-        if (resolveIfReady(stats)) {
+        if (resolveIfReady(stats, fallbackMeta)) {
           logVerbose("Export succeeded despite script error");
         } else {
           log("Audio export failed", "error");
@@ -1697,7 +1796,7 @@
       // JSON parse error, but maybe file exists
       logVerbose(`Script result parse error: ${e.message}`);
       waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
-        if (resolveIfReady(stats)) {
+        if (resolveIfReady(stats, fallbackMeta)) {
           logVerbose("File exists despite parse error");
         } else {
           log("Audio export failed", "error");
@@ -1794,6 +1893,9 @@
   }
 
   async function handleTranscriptionComplete(result, exportMeta = {}, sequenceContext = null) {
+    state.modelReady = true;
+    state.startupFailed = false;
+    updateModelAvailabilityUI();
     updateModelDropdownIcons(null, "", true); // Update icons to show downloaded status
     log(
       `Done! Created ${result.subtitleCount} subtitles`,
@@ -1811,7 +1913,15 @@
 
     if (!state.saveSrtEnabled) {
       if (importResult && importResult.mode === "track") {
-        cleanupTemporarySrt(result.srtPath);
+        if (["removed", "removed_via_temp_bin"].includes(importResult.cleanupResult)) {
+          cleanupTemporarySrt(result.srtPath);
+        } else {
+          log(
+            "Caption track was created, but Premiere did not confirm SRT item cleanup; the SRT file was kept.",
+            "warning",
+          );
+          logVerbose(`Premiere SRT item cleanup: ${importResult.cleanupResult || "not reported"}`);
+        }
       } else {
         logVerbose(
           "SRT cleanup skipped because captions were not added to the timeline",
@@ -1872,7 +1982,9 @@
   function resetTranscribeUI() {
     state.currentJobId = null;
     setButtonState(
-      state.apiReady && state.setupComplete ? "ready" : "disabled",
+      state.apiReady && state.setupComplete && state.startupReady
+        ? "ready"
+        : "disabled",
       state.setupComplete ? null : "Setup required",
     );
   }
@@ -2279,9 +2391,17 @@
       buttonElement.classList.add("deleting");
 
       if (DirectAPI) {
-        const result = DirectAPI.deleteModel(modelKey);
+        const result = await DirectAPI.deleteModel(modelKey);
         if (!result || !result.success) {
           throw new Error(result && result.message ? result.message : "Model is busy or not found");
+        }
+      }
+
+      if (modelKey === state.selectedModel) {
+        state.modelReady = false;
+        updateModelAvailabilityUI();
+        if (state.startupReady && state.setupComplete) {
+          setButtonState("ready");
         }
       }
 
@@ -2399,6 +2519,12 @@
         setButtonState("transcribing", `Downloading Model: ${percent}%`);
       });
 
+      if (modelKey === state.selectedModel) {
+        state.modelReady = true;
+        state.startupFailed = false;
+        updateModelAvailabilityUI();
+      }
+
       log(`${modelKey} model downloaded successfully!`, "success");
 
       // Refresh UI
@@ -2452,6 +2578,9 @@
       }
       modelDropdownSignature = signature;
       const downloadedKeys = new Set(models.map((m) => m.key));
+      if (state.selectedModel && !state.modelReady) {
+        downloadedKeys.delete(state.selectedModel);
+      }
 
       const options =
         elements.modelOptions.querySelectorAll(".dropdown-option");
@@ -2572,10 +2701,16 @@
       elements.uninstallStatus.classList.remove("hidden");
 
       if (DirectAPI) {
-        const result = DirectAPI.cleanupModels();
+        const result = await DirectAPI.cleanupModels();
         if (!result || !result.success) {
           throw new Error(result && result.message ? result.message : "Models are busy");
         }
+      }
+
+      state.modelReady = false;
+      updateModelAvailabilityUI();
+      if (state.startupReady && state.setupComplete) {
+        setButtonState("ready");
       }
 
       elements.uninstallStatus.textContent =
@@ -2706,9 +2841,14 @@
         saveSetting("saveSrt", state.saveSrtEnabled);
       });
     }
+    if (elements.useInOutToggle) {
+      elements.useInOutToggle.addEventListener("change", (e) => {
+      state.useInOutRange = e.target.checked;
+        saveSetting("useInOutRange", state.useInOutRange);
+      });
+    }
     [
       elements.formatterRemovePeriodsToggle,
-      elements.formatterTrimWhitespaceToggle,
       elements.formatterCapitalizeToggle,
     ].forEach((control) => {
       if (!control) return;
@@ -2745,6 +2885,9 @@
         console.debug("[AutoCaption] Cleanup on unload failed", error);
       }
     });
+    window.addEventListener("focus", () => {
+      void refreshSequenceRangeUI();
+    });
 
     // Clear Log Button
     if (elements.clearLogBtn) {
@@ -2777,6 +2920,15 @@
   // Settings Management
   // ========================================================================
 
+  function findDropdownOption(container, value) {
+    if (!container) return null;
+    return (
+      Array.from(container.querySelectorAll(".dropdown-option")).find(
+        (option) => option.dataset.value === value,
+      ) || null
+    );
+  }
+
   function loadSettings() {
     try {
       if (!DirectAPI) return;
@@ -2784,14 +2936,12 @@
       const settings = DirectAPI.getSettings();
       logVerbose("Loaded: " + JSON.stringify(settings));
 
-      if (settings.model) {
+      if (settings.model && findDropdownOption(elements.modelOptions, settings.model)) {
         state.selectedModel = settings.model;
         elements.modelSelect.value = settings.model;
 
         // Update custom dropdown display
-        const selectedOpt = elements.modelOptions?.querySelector(
-          `[data-value="${settings.model}"]`,
-        );
+        const selectedOpt = findDropdownOption(elements.modelOptions, settings.model);
         if (selectedOpt && elements.modelSelected) {
           const name =
             selectedOpt.querySelector(".option-name")?.textContent ||
@@ -2804,15 +2954,15 @@
             size;
           updateModelDropdown();
         }
+      } else if (settings.model) {
+        logVerbose(`Ignoring unsupported model setting: ${settings.model}`);
       }
-      if (settings.language) {
+      if (settings.language && findDropdownOption(elements.languageOptions, settings.language)) {
         state.selectedLanguage = settings.language;
         elements.languageSelect.value = settings.language;
 
         // Update custom dropdown display
-        const langOpt = elements.languageOptions?.querySelector(
-          `[data-value="${settings.language}"]`,
-        );
+        const langOpt = findDropdownOption(elements.languageOptions, settings.language);
         if (langOpt && elements.languageSelected) {
             elements.languageSelected.querySelector(
               ".selected-name",
@@ -2827,6 +2977,8 @@
           langOpt.classList.add("selected");
           langOpt.setAttribute("aria-selected", "true");
         }
+      } else if (settings.language) {
+        logVerbose(`Ignoring unsupported language setting: ${settings.language}`);
       }
 
       // Manual Device Toggle - load this FIRST before device
@@ -2874,6 +3026,12 @@
           elements.saveSrtToggle.checked = settings.saveSrt;
         }
       }
+      if (typeof settings.useInOutRange === "boolean") {
+        state.useInOutRange = settings.useInOutRange;
+        if (elements.useInOutToggle) {
+          elements.useInOutToggle.checked = settings.useInOutRange;
+        }
+      }
       applyFormatterOptionsToUI(settings.formatterOptions || state.formatterOptions);
       if (settings.maxWords !== undefined) {
         elements.maxWordsSlider.value = settings.maxWords;
@@ -2903,25 +3061,78 @@
   // Initialization
   // ========================================================================
 
+  async function initializeStartup() {
+    updateStartupLoading("Starting plugin...");
+
+    let statusData = null;
+
+    try {
+      if (!DirectAPI) throw new Error("DirectAPI not available");
+
+      if (DirectAPI.initPaths) DirectAPI.initPaths();
+      updateStartupLoading("Loading settings...");
+      loadSettings();
+
+      updateStartupLoading("Checking plugin setup...");
+      statusData = checkStatus();
+      if (!statusData) throw new Error("Could not read plugin status");
+
+      refreshModelUIs(true);
+
+      if (!state.setupComplete) {
+        updateStartupLoading("Whisper setup required");
+        return;
+      }
+
+      updateStartupLoading(`Checking ${state.selectedModel} model...`);
+      const modelResult = await DirectAPI.prepareModel(
+        state.selectedModel,
+        (_percent, message) => updateStartupLoading(message),
+        (message) => {
+          updateStartupLoading(message);
+          logVerbose(message);
+        },
+        { verifyChecksum: false },
+      );
+      state.modelReady = Boolean(modelResult && modelResult.ready);
+      refreshModelUIs(true);
+      updateStartupLoading(
+        state.modelReady ? "Ready" : "Model not downloaded",
+      );
+    } catch (error) {
+      state.startupFailed = true;
+      state.modelReady = false;
+      log("Startup check failed", "error");
+      logVerbose(error.message);
+      updateStartupLoading("Startup check failed");
+
+      if (!statusData) updateUI(false);
+    } finally {
+      state.startupReady = true;
+
+      if (statusData) {
+        updateUI(true, statusData);
+      } else if (!DirectAPI) {
+        updateUI(false);
+      }
+
+      finishStartupLoading();
+
+      if (state.apiReady && state.setupComplete) {
+        setButtonState("ready");
+      } else {
+        setButtonState("disabled", "Setup required");
+      }
+      void refreshSequenceRangeUI();
+    }
+  }
+
   function init() {
     // Initialize event listeners
     initEventListeners();
 
-    // Initialize Theme Manager
-
-    // Check status and initialize (no server needed!)
-    setTimeout(() => {
-      if (DirectAPI) {
-        if (DirectAPI.initPaths) DirectAPI.initPaths();
-        loadSettings();
-        checkStatus();
-        refreshModelUIs(true); // Show which models are already downloaded
-      } else {
-        log("Failed to initialize plugin: DirectAPI not loaded", "error");
-        log("Check console (F12) for detailed errors", "error");
-        updateUI(false);
-      }
-    }, 100);
+    // Let the loading screen paint before running filesystem/model checks.
+    setTimeout(() => initializeStartup(), 100);
   }
 
   // Initialize when DOM is ready

@@ -134,8 +134,16 @@
     </div>
   </div>
 
-  <!-- Tab Navigation (moved to be part of header wrapper) -->
-  <div class="header-wrapper">
+  <div id="startup-loading" class="startup-loading" role="status" aria-live="polite" aria-atomic="true">
+    <div class="startup-loading-card">
+      <div class="startup-spinner" aria-hidden="true"></div>
+      <strong id="startup-loading-message">Starting AutoCaption...</strong>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden" aria-hidden="true">
+    <!-- Tab Navigation (moved to be part of header wrapper) -->
+    <div class="header-wrapper">
     <div class="header">
       <div class="header-left">
         <h1>AutoCaption</h1>
@@ -153,9 +161,9 @@
         </button>
       </div>
     </div>
-  </div>
+    </div>
 
-  <div class="container">
+    <div class="container">
     <!-- Transcribe -->
     <div id="transcribe-tab" class="tab-content active">
       <div class="control-group">
@@ -427,43 +435,49 @@
         <input type="hidden" id="language-select" value="auto" />
       </div>
 
-      <div class="control-group formatter-panel">
-        <div class="formatter-panel-header">
-          <h3>Subtitle Format</h3>
-          <span id="max-words-value" class="slider-value">Auto</span>
-        </div>
+      <div class="control-group">
+        <label id="subtitle-format-label">Subtitle Format</label>
+        <div class="formatter-panel">
+          <div class="formatter-slider-row">
+            <label for="max-words-slider" class="mini-label">Words/line</label>
+            <input type="range" id="max-words-slider" class="slider-input" min="0" max="20" value="0" />
+            <span id="max-words-value" class="slider-value">Auto</span>
+          </div>
 
-        <div class="formatter-slider-row">
-          <label for="max-words-slider" class="mini-label">Words/line</label>
-          <input type="range" id="max-words-slider" class="slider-input" min="0" max="20" value="0" />
-        </div>
-
-        <div class="formatter-mini-grid">
-          <label class="mini-check" title="Remove periods from subtitle text">
-            <input type="checkbox" id="formatter-remove-periods-toggle" checked />
-            <span>No dots</span>
-          </label>
-          <label class="mini-check" title="Trim extra spaces from subtitle text">
-            <input type="checkbox" id="formatter-trim-whitespace-toggle" checked />
-            <span>Trim spaces</span>
-          </label>
-          <label class="mini-check" title="Capitalize the first letter">
-            <input type="checkbox" id="formatter-capitalize-toggle" />
-            <span>Capitalize</span>
-          </label>
+          <div class="formatter-mini-grid">
+            <label class="mini-check" title="Remove periods from subtitle text">
+              <input type="checkbox" id="formatter-remove-periods-toggle" checked />
+              <span>No dots</span>
+            </label>
+            <label class="mini-check" title="Capitalize the first letter">
+              <input type="checkbox" id="formatter-capitalize-toggle" />
+              <span>Capitalize</span>
+            </label>
+          </div>
         </div>
       </div>
 
-      <div class="toggle-group" style="margin-top: 10px">
-        <label class="toggle-label">
-          <input type="checkbox" id="save-srt-toggle" checked />
-          <span class="toggle-slider"></span>
-          <span class="toggle-text">
-            <strong>Save SRT</strong>
-          </span>
-        </label>
-      </div>
+      <div class="toggle-row">
+        <div class="toggle-group">
+          <label class="toggle-label">
+            <input type="checkbox" id="use-in-out-toggle" checked />
+            <span class="toggle-slider"></span>
+            <span class="toggle-text">
+              <strong>Use In/Out</strong>
+            </span>
+          </label>
+        </div>
 
+        <div class="toggle-group">
+          <label class="toggle-label">
+            <input type="checkbox" id="save-srt-toggle" checked />
+            <span class="toggle-slider"></span>
+            <span class="toggle-text">
+              <strong>Save SRT</strong>
+            </span>
+          </label>
+        </div>
+      </div>
       <!-- Transcribe Button / Progress -->
       <footer class="transcribe-button-container" aria-label="Transcription actions">
         <button type="button" id="transcribe-btn" class="transcribe-btn" disabled>
@@ -474,6 +488,7 @@
       </footer>
     </div>
 
+    </div>
   </div>
 
   <script src="js/CSInterface.js"></script>

@@ -128,7 +128,7 @@ function normalizeFormatterOptions(options = {}) {
   return {
     removePeriods: options.removePeriods !== false,
     removeTrailingCommas: true,
-    trimWhitespace: options.trimWhitespace !== false,
+    trimWhitespace: true,
     capitalizeSentences: options.capitalizeSentences === true,
   };
 }
@@ -220,7 +220,7 @@ function validateSettings(settings) {
   const errors = [];
   const sanitized = {};
 
-  if (!settings || typeof settings !== "object") {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     errors.push("Settings must be an object");
     return { valid: false, errors, sanitized: {} };
   }
@@ -236,7 +236,8 @@ function validateSettings(settings) {
     verboseLogging: { type: "boolean" },
     manualDevice: { type: "boolean" },
     saveSrt: { type: "boolean" },
-    maxWords: { type: "number", min: 0, max: 50 },
+    useInOutRange: { type: "boolean" },
+    maxWords: { type: "number", integer: true, min: 0, max: 50 },
     formatterOptions: { type: "object" },
   };
 
@@ -266,6 +267,10 @@ function validateSettings(settings) {
 
     // Range check for numbers
     if (schema.type === "number") {
+      if (schema.integer && !Number.isInteger(value)) {
+        errors.push(`${key} must be an integer`);
+        continue;
+      }
       if (schema.min !== undefined && value < schema.min) {
         errors.push(`${key} must be at least ${schema.min}`);
         continue;

@@ -95,7 +95,6 @@
   /* Typography - Native System Fonts */
   --font-family:
     "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-mono: "Consolas", "Monaco", monospace;
 
   /* Animation - Fast & Efficient */
   --transition-fast: 100ms ease-out;
@@ -116,7 +115,7 @@ body {
   color: var(--text-primary);
   font-family: var(--font-family);
   margin: 0;
-  padding: 10px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
@@ -126,6 +125,13 @@ body {
   overflow-y: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: var(--font-family);
 }
 
 /* Utilities */
@@ -143,6 +149,45 @@ body {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Startup loading screen */
+.startup-loading {
+  min-height: calc(100vh - 24px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
+.startup-loading-card {
+  width: min(280px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 18px;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  text-align: center;
+  box-shadow: var(--shadow-md);
+}
+
+.startup-spinner {
+  width: 28px;
+  height: 28px;
+  margin-bottom: 4px;
+  border: 3px solid var(--border-light);
+  border-top-color: var(--accent-bright);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+.startup-loading-card strong {
+  color: var(--text-primary);
+  font-size: 14px;
 }
 
 /* Scrollbar */
@@ -195,15 +240,22 @@ p {
 /* Header Wrapper - makes header + tabs sticky together */
 /* Header Wrapper - makes header + tabs sticky together */
 /* Header Wrapper - Standard Sticky */
+.app-shell {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .header-wrapper {
   position: sticky;
   top: 0;
   z-index: 100;
   background-color: var(--bg-solid, #1e1e1e);
-  margin: -10px;
+  margin: -12px;
   margin-bottom: 0;
-  padding: 10px;
-  padding-bottom: 6px;
+  padding: 12px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--border-color);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
 }
@@ -211,9 +263,10 @@ p {
 /* Main container */
 .container {
   display: flex;
-  flex: 1 0 auto;
+  flex: 1 1 auto;
   flex-direction: column;
-  margin-top: 10px;
+  min-height: 0;
+  margin-top: 12px;
 }
 
 /* Header */
@@ -402,18 +455,19 @@ input:focus-visible,
 
 .tab-content.active {
   display: flex;
-  flex: 1 0 auto;
+  flex: 1 1 auto;
   flex-direction: column;
+  min-height: 0;
 }
 
 /* Forms */
 .control-group {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .formatter-panel {
   position: relative;
-  padding: 7px 8px;
+  padding: 10px;
   background: var(--surface-color);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -421,23 +475,8 @@ input:focus-visible,
   overflow: hidden;
 }
 
-.formatter-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 5px;
-}
-
-.formatter-panel-header h3 {
-  font-size: 12px;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
 .mini-label {
   margin: 0;
-  font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -445,20 +484,25 @@ input:focus-visible,
 
 .formatter-slider-row {
   display: grid;
-  grid-template-columns: auto minmax(80px, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  gap: 8px;
+  padding: 6px 8px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
 }
 
+.formatter-slider-row .slider-value {
+  min-width: 40px;
+  padding: 4px 7px;
+}
+
 .formatter-mini-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  margin-top: 4px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
 }
 
 .mini-check {
@@ -477,16 +521,19 @@ input:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 20px;
-  padding: 2px 5px;
+  min-height: 30px;
+  padding: 5px 6px;
   color: var(--text-secondary);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 1.2;
   text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   transition:
     background-color var(--transition-fast),
     border-color var(--transition-fast),
@@ -506,27 +553,27 @@ input:focus-visible,
 
 @media (max-width: 420px) {
   .formatter-mini-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mini-check span {
-    padding-right: 2px;
-    padding-left: 2px;
-    font-size: 9px;
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 10px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .formatter-slider-row {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 6px;
   }
 }
 
 label {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
@@ -539,8 +586,8 @@ label {
   z-index: 90;
   display: flex;
   gap: var(--spacing-sm);
-  margin: auto -10px -10px;
-  padding: 10px;
+  margin: auto -12px -12px;
+  padding: 12px;
   background: var(--bg-solid, #1e1e1e);
   border-top: 1px solid var(--border-color);
   box-shadow: 0 -2px 4px rgba(0, 0, 0, 0.2);
@@ -654,7 +701,7 @@ label {
   padding: 8px 10px;
   height: 96px;
   overflow-y: auto;
-  font-family: var(--font-mono);
+  font-family: var(--font-family);
   font-size: 11px;
   color: #cccccc;
   box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -770,6 +817,49 @@ label {
 /* Toggle Switch */
 .toggle-group {
   margin-top: var(--spacing-sm);
+}
+
+.toggle-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-sm);
+  margin: var(--spacing-sm) 0 0;
+  align-items: stretch;
+}
+
+.toggle-row .toggle-group {
+  display: flex;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.toggle-row .toggle-label {
+  flex: 1;
+  height: 100%;
+  min-height: 40px;
+  margin: 0;
+  padding: 9px 12px;
+  gap: 10px;
+}
+
+.toggle-row .toggle-text {
+  min-width: 0;
+}
+
+.toggle-row .toggle-text strong {
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.toggle-row .toggle-slider {
+  width: 36px;
+  height: 20px;
+  border-radius: 20px;
+}
+
+.toggle-row .toggle-slider::after {
+  width: 16px;
+  height: 16px;
 }
 
 .toggle-label {
