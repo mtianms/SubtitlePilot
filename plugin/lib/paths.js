@@ -5,7 +5,7 @@
  *
  * Structure:
  * - Plugin binaries (whisper, CUDA): [Extension Folder]/bin/
- * - Legacy user data (models, temp, settings): %APPDATA%/AutoCaption/
+ * - User data (models, temp, settings): %APPDATA%/SubtitlePilot/
  */
 
 const fs = require("fs");
@@ -60,11 +60,11 @@ function getAppDataDir() {
 }
 
 const APPDATA_DIR = getAppDataDir();
-const AUTOCAPTION_DATA_DIR = path.join(APPDATA_DIR, "AutoCaption");
-const MODELS_DIR = path.join(AUTOCAPTION_DATA_DIR, "models");
-const TEMP_DIR = path.join(AUTOCAPTION_DATA_DIR, "temp");
-const ITEMS_DIR = path.join(AUTOCAPTION_DATA_DIR, "items");
-const SETTINGS_PATH = path.join(AUTOCAPTION_DATA_DIR, "settings.json");
+const SUBTITLEPILOT_DATA_DIR = path.join(APPDATA_DIR, "SubtitlePilot");
+const MODELS_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "models");
+const TEMP_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "temp");
+const ITEMS_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "items");
+const SETTINGS_PATH = path.join(SUBTITLEPILOT_DATA_DIR, "settings.json");
 
 // ============================================================================
 // INITIALIZATION
@@ -111,7 +111,7 @@ init(null);
 function ensureDirectories() {
   if (directoriesEnsured) return;
 
-  const dirs = [AUTOCAPTION_DATA_DIR, MODELS_DIR, TEMP_DIR, ITEMS_DIR];
+  const dirs = [SUBTITLEPILOT_DATA_DIR, MODELS_DIR, TEMP_DIR, ITEMS_DIR];
   dirs.forEach((dir) => {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -205,7 +205,7 @@ function getPathsInfo() {
   const runtime = getRuntimeStatus();
   return {
     pluginDir: PLUGIN_DIR,
-    dataDir: AUTOCAPTION_DATA_DIR,
+    dataDir: SUBTITLEPILOT_DATA_DIR,
     binDir: BIN_DIR,
     modelsDir: MODELS_DIR,
     tempDir: TEMP_DIR,
@@ -239,7 +239,7 @@ module.exports = {
 
   // Static paths
   APPDATA_DIR,
-  AUTOCAPTION_DATA_DIR,
+  SUBTITLEPILOT_DATA_DIR,
   MODELS_DIR,
   TEMP_DIR,
   ITEMS_DIR,

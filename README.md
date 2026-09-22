@@ -107,10 +107,10 @@ Buka tombol Settings di kanan atas panel.
 
 ### Data user
 
-Data user tetap disimpan di folder legacy berikut agar update dari AutoCaption mempertahankan model dan settings:
+Data user disimpan di folder aplikasi berikut:
 
 ```text
-%APPDATA%\AutoCaption\
+%APPDATA%\SubtitlePilot\
 ├─ models\        # model ggml-*.bin
 ├─ temp\          # file WAV sementara
 ├─ items\         # file pendukung Premiere
@@ -127,7 +127,7 @@ Data user tetap disimpan di folder legacy berikut agar update dari AutoCaption m
 | Medium | 1.5 GB | Akurat, lebih lambat |
 | Large | 3 GB | Paling akurat, paling berat |
 
-Model di-download dari Hugging Face melalui dropdown model. Startup hanya mengecek ukuran file; checksum penuh diverifikasi saat transkripsi dimulai. File model disimpan di `%APPDATA%\AutoCaption\models`.
+Model di-download dari Hugging Face. Pada instalasi baru, startup otomatis mengunduh model terpilih (default `Base`) dan panel baru dibuka setelah model siap; model tambahan dapat diunduh melalui dropdown. Startup hanya mengecek ukuran file; checksum penuh diverifikasi saat transkripsi dimulai. File model disimpan di `%APPDATA%\SubtitlePilot\models`.
 
 ## Runtime Whisper
 
@@ -199,7 +199,7 @@ SubtitlePilot/
 ### Model download gagal
 
 - Cek koneksi internet.
-- Hapus file `.part` di `%APPDATA%\AutoCaption\models`.
+- Hapus file `.part` di `%APPDATA%\SubtitlePilot\models`.
 - Coba ulang transkripsi.
 
 ### Caption tidak otomatis masuk timeline

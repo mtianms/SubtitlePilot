@@ -241,7 +241,7 @@ function collectDiagnostics() {
   const settings = getSettingsFromFile();
   const pathInfo = paths.getPathsInfo();
 
-  checkDirectoryWritable(paths.AUTOCAPTION_DATA_DIR, "User data folder", checks);
+  checkDirectoryWritable(paths.SUBTITLEPILOT_DATA_DIR, "User data folder", checks);
   checkDirectoryWritable(paths.MODELS_DIR, "Models folder", checks);
   checkDirectoryWritable(paths.TEMP_DIR, "Temp folder", checks);
   checkDirectoryWritable(paths.ITEMS_DIR, "Premiere items folder", checks);
@@ -492,7 +492,7 @@ const DirectAPI = {
         statusText: gpuDetect.getGpuStatusString(),
       },
       activeJobs: transcribeLib.getActiveJobs(),
-      dataDir: paths.AUTOCAPTION_DATA_DIR,
+      dataDir: paths.SUBTITLEPILOT_DATA_DIR,
     };
   },
 

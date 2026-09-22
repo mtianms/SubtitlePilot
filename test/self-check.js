@@ -68,12 +68,16 @@ assert.doesNotMatch(
   /formatter-remove-commas-toggle|formatter-trim-whitespace-toggle|No commas|Trim spaces/,
 );
 assert.match(formatDeckMarkup, /id="startup-loading"/);
+assert.match(formatDeckMarkup, /id="startup-retry-btn"/);
 assert.match(formatDeckMarkup, /id="app-shell" class="app-shell hidden"/);
 assert.match(formatDeckMarkup, /id="use-in-out-toggle"/);
 assert.doesNotMatch(formatDeckMarkup, /sequence-range-status|In\/Out detected/);
 assert.doesNotMatch(transcribeSource, /\bdownloadModel\b/);
 assert.match(mainSource, /getActiveSequenceContext/);
 assert.match(mainSource, /useInOutRange/);
+assert.doesNotMatch(mainSource, /refreshSequenceRangeUI/);
+assert.match(mainSource, /DirectAPI\.downloadModel\(modelName/);
+assert.match(mainSource, /Download model to continue/);
 assert.match(apiSource, /fs\.promises\.rm/);
 
 const settings = utils.validateSettings({ model: "base", maxWords: 7, badModel: true, device: "gpu" });
@@ -98,6 +102,8 @@ withTempDir((dir) => {
 
 assert.equal(typeof gpu.resolveNvidiaSmi, "function");
 assert.equal(typeof paths.hasCudaRuntime, "function");
+assert.match(paths.SUBTITLEPILOT_DATA_DIR, /[\\/]SubtitlePilot$/);
+assert.doesNotMatch(paths.SUBTITLEPILOT_DATA_DIR, /[\\/]AutoCaption$/);
 assert.equal(downloader.hasActiveDownloads(), false);
 const premiereBridge = fs.readFileSync(path.join(__dirname, "..", "plugin", "host", "jsx", "premiere.jsx"), "utf8");
 assert.match(premiereBridge, /exportAsMediaDirect/);

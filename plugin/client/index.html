@@ -134,10 +134,14 @@
     </div>
   </div>
 
-  <div id="startup-loading" class="startup-loading" role="status" aria-live="polite" aria-atomic="true">
+  <div id="startup-loading" class="startup-loading" role="status" aria-live="polite" aria-atomic="true" aria-busy="true">
     <div class="startup-loading-card">
-      <div class="startup-spinner" aria-hidden="true"></div>
+      <div id="startup-spinner" class="startup-spinner" aria-hidden="true"></div>
       <strong id="startup-loading-message">Starting SubtitlePilot...</strong>
+      <p id="startup-loading-detail" class="startup-loading-detail hidden" role="alert"></p>
+      <button type="button" id="startup-retry-btn" class="secondary-btn hidden">
+        Retry download
+      </button>
     </div>
   </div>
 

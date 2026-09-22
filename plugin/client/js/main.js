@@ -136,6 +136,7 @@
     apiReady: apiReady,
     setupComplete: false,
     setupInProgress: false,
+    startupInProgress: false,
     startupReady: false,
     startupFailed: false,
     modelReady: false,
@@ -172,7 +173,10 @@
   const elements = {
     // Startup
     startupLoading: document.getElementById("startup-loading"),
+    startupSpinner: document.getElementById("startup-spinner"),
     startupLoadingMessage: document.getElementById("startup-loading-message"),
+    startupLoadingDetail: document.getElementById("startup-loading-detail"),
+    startupRetryBtn: document.getElementById("startup-retry-btn"),
     appShell: document.getElementById("app-shell"),
 
     // Header
@@ -241,6 +245,46 @@
     }
   }
 
+  function prepareStartupLoading() {
+    if (elements.startupLoading) {
+      elements.startupLoading.classList.remove("hidden");
+      elements.startupLoading.setAttribute("aria-busy", "true");
+    }
+    if (elements.appShell) {
+      elements.appShell.classList.add("hidden");
+      elements.appShell.setAttribute("aria-hidden", "true");
+    }
+    if (elements.startupSpinner) {
+      elements.startupSpinner.classList.remove("hidden");
+    }
+    if (elements.startupLoadingDetail) {
+      elements.startupLoadingDetail.textContent = "";
+      elements.startupLoadingDetail.classList.add("hidden");
+    }
+    if (elements.startupRetryBtn) {
+      elements.startupRetryBtn.classList.add("hidden");
+      elements.startupRetryBtn.disabled = false;
+    }
+  }
+
+  function showStartupRetry(message, detail = "") {
+    updateStartupLoading(message);
+    if (elements.startupSpinner) {
+      elements.startupSpinner.classList.add("hidden");
+    }
+    if (elements.startupLoadingDetail) {
+      elements.startupLoadingDetail.textContent = detail;
+      elements.startupLoadingDetail.classList.toggle("hidden", !detail);
+    }
+    if (elements.startupRetryBtn) {
+      elements.startupRetryBtn.classList.remove("hidden");
+      elements.startupRetryBtn.disabled = false;
+    }
+    if (elements.startupLoading) {
+      elements.startupLoading.setAttribute("aria-busy", "false");
+    }
+  }
+
   function finishStartupLoading() {
     if (elements.appShell) {
       elements.appShell.classList.remove("hidden");
@@ -248,6 +292,7 @@
     }
     if (elements.startupLoading) {
       elements.startupLoading.classList.add("hidden");
+      elements.startupLoading.setAttribute("aria-busy", "false");
     }
   }
 
@@ -1572,18 +1617,6 @@
     }
   }
 
-  async function refreshSequenceRangeUI() {
-    if (!state.startupReady || state.isExporting) return;
-
-    try {
-      const context = await getActiveSequenceContext();
-      state.sequenceRange = context && context.success ? context.range || null : null;
-    } catch (error) {
-      state.sequenceRange = null;
-      logVerbose(`Sequence range check skipped: ${error.message}`);
-    }
-  }
-
   function getExportRangeMetadata(sequenceRange, useInOutRange) {
     const range = sequenceRange || {};
     const useRange = Boolean(useInOutRange && range.hasInOut);
@@ -2799,6 +2832,11 @@
 
   function initEventListeners() {
     // Settings
+    if (elements.startupRetryBtn) {
+      elements.startupRetryBtn.addEventListener("click", () => {
+        void initializeStartup();
+      });
+    }
     elements.settingsBtn.addEventListener("click", openSettings);
     elements.closeModalBtn.addEventListener("click", closeSettings);
     elements.settingsModal.addEventListener("click", (e) => {
@@ -2888,10 +2926,6 @@
         console.debug("[SubtitlePilot] Cleanup on unload failed", error);
       }
     });
-    window.addEventListener("focus", () => {
-      void refreshSequenceRangeUI();
-    });
-
     // Clear Log Button
     if (elements.clearLogBtn) {
       elements.clearLogBtn.addEventListener("click", () => {
@@ -3065,9 +3099,16 @@
   // ========================================================================
 
   async function initializeStartup() {
+    if (state.startupInProgress) return;
+
+    state.startupInProgress = true;
+    state.startupReady = false;
+    state.startupFailed = false;
+    prepareStartupLoading();
     updateStartupLoading("Starting plugin...");
 
     let statusData = null;
+    let keepStartupOverlay = false;
 
     try {
       if (!DirectAPI) throw new Error("DirectAPI not available");
@@ -3099,19 +3140,37 @@
       );
       state.modelReady = Boolean(modelResult && modelResult.ready);
       refreshModelUIs(true);
-      updateStartupLoading(
-        state.modelReady ? "Ready" : "Model not downloaded",
-      );
+
+      if (!state.modelReady) {
+        const modelName = state.selectedModel;
+        updateStartupLoading(`Downloading ${modelName} model...`);
+        log(`Downloading ${modelName} model...`, "info");
+        await DirectAPI.downloadModel(modelName, (percent) => {
+          const progress = Number.isFinite(percent) ? `: ${percent}%` : "...";
+          updateStartupLoading(`Downloading ${modelName} model${progress}`);
+        });
+        state.modelReady = true;
+        log(`${modelName} model downloaded successfully!`, "success");
+        refreshModelUIs(true);
+      }
+
+      updateStartupLoading("Ready");
     } catch (error) {
       state.startupFailed = true;
       state.modelReady = false;
       log("Startup check failed", "error");
       logVerbose(error.message);
-      updateStartupLoading("Startup check failed");
+      if (statusData && state.setupComplete && !state.modelReady) {
+        keepStartupOverlay = true;
+        showStartupRetry("Model download failed", error.message);
+      } else {
+        updateStartupLoading("Startup check failed");
+      }
 
       if (!statusData) updateUI(false);
     } finally {
-      state.startupReady = true;
+      state.startupInProgress = false;
+      state.startupReady = !keepStartupOverlay;
 
       if (statusData) {
         updateUI(true, statusData);
@@ -3119,14 +3178,17 @@
         updateUI(false);
       }
 
-      finishStartupLoading();
+      if (!keepStartupOverlay) {
+        finishStartupLoading();
+      }
 
-      if (state.apiReady && state.setupComplete) {
+      if (keepStartupOverlay) {
+        setButtonState("disabled", "Download model to continue");
+      } else if (state.apiReady && state.setupComplete) {
         setButtonState("ready");
       } else {
         setButtonState("disabled", "Setup required");
       }
-      void refreshSequenceRangeUI();
     }
   }
 
