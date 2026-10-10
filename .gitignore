@@ -1,1 +1,13 @@
 bin/
+bin.tmp/
+bin.old/
+runtime.zip
+*.part
+*.tmp
+*.log
+.env*
+!.env.example
+coverage/
+.DS_Store
+Thumbs.db
+skills-lock.json

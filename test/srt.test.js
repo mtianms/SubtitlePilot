@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const srt = require("../lib/srt");
+const srt = require("../plugin/lib/srt");
 
 test("parseTime and formatTime round-trip", () => {
   // formatTime floors to milliseconds, so assert within 1ms tolerance.
