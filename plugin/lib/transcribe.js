@@ -834,7 +834,7 @@ function cleanSubtitleText(text, formatter = normalizeFormatterOptions()) {
   let cleaned = String(text || "").trim().replace(/\s+/g, " ");
 
   if (formatter.removePunctuation) {
-    cleaned = cleaned.replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
+    cleaned = cleaned.replace(/\p{Pd}+/gu, " ").replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
   }
 
   if (formatter.capitalizeSentences) {

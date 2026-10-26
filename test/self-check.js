@@ -34,10 +34,10 @@ assert.equal(utils.normalizeFormatterOptions({ removePeriods: false }).removePun
 assert.equal(utils.normalizeFormatterOptions({ removePeriods: true }).removePunctuation, true);
 
 const formattedSrt = transcribe.normalizeSrtTextLines(
-  "1\n00:00:00,000 --> 00:00:02,000\nHello, world! (test).",
+  "1\n00:00:00,000 --> 00:00:02,000\nHello, world! (test). state-of-the-art kata\u2013sambung\u2011kata.",
   utils.normalizeFormatterOptions({ removePunctuation: true }),
 );
-assert.match(formattedSrt, /Hello world test/);
+assert.match(formattedSrt, /state of the art kata sambung kata/);
 assert.match(formattedSrt, /00:00:00,000 --> 00:00:02,000/);
 
 const preservedPunctuationSrt = transcribe.normalizeSrtTextLines(

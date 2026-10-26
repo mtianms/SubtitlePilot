@@ -56,8 +56,7 @@ SubtitlePilot mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP
 - Fallback CPU bila GPU tidak tersedia atau dipilih manual.
 - Formatting subtitle:
   - batas kata per caption,
-  - hapus titik,
-  - hapus koma di akhir,
+  - hapus tanda baca (tanda hubung dan tanda pisah antar-kata diganti spasi),
   - trim spasi,
   - kapitalisasi awal kalimat.
 - Simpan file SRT opsional.
