@@ -75,7 +75,7 @@ SubtitlePilot mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP
 6. Pilih bahasa atau biarkan `Auto Detect`.
 7. Atur format subtitle bila perlu.
 8. Klik `Transcribe Sequence`.
-9. Jika model belum tersedia, klik model pada dropdown untuk mengunduhnya.
+9. Jika model belum tersedia, tunggu unduhan otomatis saat startup selesai; model tambahan dapat diunduh dari dropdown.
 10. Pilih `Use Sequence In/Out` bila hanya ingin memproses range In/Out yang terdeteksi.
 11. Klik `Transcribe Sequence`, lalu tunggu export audio, transkripsi, dan import caption.
 
