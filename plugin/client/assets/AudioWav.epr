@@ -106,7 +106,7 @@
 		<ParamIdentifier>ADBEAudioCodecPrefsButton</ParamIdentifier>
 	</ExporterParam>
 	<ExporterParam ObjectID="13" ClassID="9f049ab7-d48f-43e9-a8ca-4d7f21233625" Version="1">
-		<ParamValue>16000</ParamValue>
+		<ParamValue>48000</ParamValue>
 		<ParamType>2</ParamType>
 		<ParamOrdinalValue>2</ParamOrdinalValue>
 		<ParamMinValue>8000</ParamMinValue>

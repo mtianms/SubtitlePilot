@@ -1816,6 +1816,8 @@
         logVerbose(`Export debug: ${data.debug.join(" | ")}`);
       }
       if (data.success) {
+        // A completed direct export needs validation, not another stability window.
+        if (!state.cancelRequested && resolveIfReady(getReadyFileStats(outputWav, fs), data)) return;
         waitForFileReady(outputWav, fs, EXPORT_FILE_READY_TIMEOUT_MS).then((stats) => {
           if (resolveIfReady(stats, data)) {
             return;
@@ -1952,16 +1954,8 @@
     );
 
     if (!state.saveSrtEnabled) {
-      if (importResult && importResult.mode === "track") {
-        if (["removed", "removed_via_temp_bin"].includes(importResult.cleanupResult)) {
-          cleanupTemporarySrt(result.srtPath);
-        } else {
-          log(
-            "Caption track was created, but Premiere did not confirm SRT item cleanup; the SRT file was kept.",
-            "warning",
-          );
-          logVerbose(`Premiere SRT item cleanup: ${importResult.cleanupResult || "not reported"}`);
-        }
+      if (importResult && importResult.success && importResult.mode === "track") {
+        cleanupTemporarySrt(result.srtPath);
       } else {
         logVerbose(
           "SRT cleanup skipped because captions were not added to the timeline",
@@ -1972,15 +1966,15 @@
 
   function cleanupTemporarySrt(srtPath) {
     if (!srtPath) return;
-
     try {
       const fs = require("fs");
       if (fs.existsSync(srtPath)) {
         fs.unlinkSync(srtPath);
         logVerbose("SRT file removed (Save SRT disabled)");
       }
-    } catch (e) {
-      logVerbose(`Could not remove temporary SRT: ${e.message}`);
+    } catch (error) {
+      log("Could not remove temporary SRT", "warning");
+      logVerbose(error.message);
     }
   }
 
@@ -2073,8 +2067,9 @@
 
     if (data.success && data.mode === "track") {
       log("Captions added to timeline!", "success");
-      if (!saveSrtEnabled && data.cleanupResult) {
-        logVerbose(`Premiere SRT item cleanup: ${data.cleanupResult}`);
+      if (!saveSrtEnabled && data.cleanupResult && data.cleanupResult !== "removed") {
+        log("Captions added, but the temporary SRT bin could not be removed.", "warning");
+        logVerbose(`Premiere bin cleanup: ${data.cleanupResult}`);
       }
       return data;
     }

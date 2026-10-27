@@ -88,9 +88,9 @@ Output SRT disimpan di folder project Premiere:
 ...
 ```
 
-Jika `Save SRT` dimatikan, file SRT sementara dihapus setelah caption berhasil masuk ke timeline.
+Jika `Save SRT` dimatikan, SRT diimpor ke bin sementara khusus. Setelah Premiere mengonfirmasi caption berhasil masuk timeline, plugin menghapus bin sementara beserta item SRT, lalu menghapus file SRT di disk. Jika impor gagal, timeout, atau hanya masuk bin, file tetap disimpan. Kegagalan penghapusan bin ditampilkan sebagai peringatan.
 
-Hanya satu operasi Transcribe berjalan dalam satu panel. Setelah menekan Cancel saat persiapan, tunggu operasi lama selesai sebelum memulai ulang. Saat export, Cancel tetap tersedia tetapi menunggu respons Premiere agar WAV tidak dihapus ketika masih ditulis. Setelah respons bridge diterima, penantian WAV dibatasi 5 detik dan dapat dibatalkan.
+Hanya satu operasi Transcribe berjalan dalam satu panel. Setelah menekan Cancel saat persiapan, tunggu operasi lama selesai sebelum memulai ulang. Saat export, Cancel tetap tersedia tetapi menunggu respons Premiere agar WAV tidak dihapus ketika masih ditulis. Setelah Premiere mengonfirmasi export selesai, WAV yang lolos validasi langsung dipakai tanpa penantian stabilitas tambahan. Jika file belum valid atau respons bridge tidak jelas, polling tetap dibatasi 5 detik dan dapat dibatalkan.
 
 Jika bridge export timeout sebelum Premiere mengonfirmasi penyelesaian, WAV sementara dipertahankan di folder `temp` agar tidak mengganggu export yang mungkin masih berjalan.
 
@@ -219,12 +219,14 @@ SubtitlePilot/
 
 SubtitlePilot tetap membuat file SRT. Import manual lewat Premiere Pro bila auto-import gagal.
 
+Jika seluruh impor Premiere ikut berhenti setelah transkripsi, jangan jalankan Transcribe lagi. Simpan project jika memungkinkan, tutup dan buka ulang Premiere, lalu uji impor biasa tanpa menjalankan panel. Timeout bridge tidak membatalkan skrip Premiere yang masih berjalan. Penghapusan bin dibatasi pada bin sementara yang dibuat untuk impor tersebut; penyebab gangguan host tetap perlu dikonfirmasi di Premiere.
+
 ## Development
 
 Jalankan regresi dan self-check tanpa dependency tambahan:
 
 ```bat
-node --test test/srt.test.js test/panel.test.js test/settings.test.js
+node --test test/srt.test.js test/panel.test.js test/settings.test.js test/caption-import.test.js
 node test\self-check.js
 ```
 
@@ -233,7 +235,9 @@ Regresi mencakup preservasi dialog dan format SRT, lifecycle Cancel/export, prot
 ## Catatan Teknis
 
 - Panel memakai Direct API lewat Node.js di CEP, bukan server lokal.
-- Audio diekspor sebagai WAV memakai preset `plugin/client/assets/AudioWav.epr`.
+- Audio diekspor sebagai WAV mono 48 kHz memakai preset `plugin/client/assets/AudioWav.epr`. Ini menghindari downsampling ke 16 kHz di Premiere untuk sequence 48 kHz; runtime Whisper bawaan membaca dan meresample WAV tersebut. File sementara sekitar tiga kali ukuran preset 16 kHz sebelumnya.
+- Export memakai `exportAsMediaDirect`: panel baru menerima hasil saat panggilan host kembali. Jeda pada dialog Encoding Premiere di 0% belum dapat diatribusikan dari log awal/akhir saja. Optimasi penyerahan WAV menghilangkan penantian panel 750 ms setelah export selesai, bukan waktu encoding Premiere.
+- Pengukuran export nyata pada sequence 48 kHz berdurasi 1137,3 detik: preset 16 kHz membutuhkan 34,899 detik, preset 48 kHz membutuhkan 31,251 detik (sekitar 10,5% lebih cepat). Ini pengukuran satu project, bukan jaminan percepatan atau perbaikan semua kasus Encoding 0%. In/Out, isi timeline, dan opsi Save SRT tidak diubah.
 - Whisper berjalan lewat `child_process.spawn` dari `plugin/lib/transcribe.js`.
 - Helper SRT aktif dan pengujiannya memakai `plugin/lib/srt.js`. Pemrosesan mempertahankan kalimat mirip dan pengulangan pada waktu berbeda; hanya caption dengan teks dan rentang waktu identik yang dihapus. Heuristik penghapusan echo berbasis kemiripan teks tidak dipakai.
 - Cancel menghentikan proses transkripsi dan download aktif. Pembatalan export menunggu respons Premiere sebelum menghentikan polling file dan membersihkan WAV.

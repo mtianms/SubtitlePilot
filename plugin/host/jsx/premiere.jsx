@@ -244,24 +244,11 @@ $._PPP_ = {
         }
         if (!autoCaptionBin) autoCaptionBin = rootItem.createBin("SubtitlePilot");
         importTarget = autoCaptionBin;
+      } else {
+        importTarget = rootItem.createBin("SubtitlePilot Temp " + new Date().getTime());
       }
+      if (!importTarget) return autocaptionJSONStringify({ success: false, message: "Could not create SRT import bin" });
 
-      function cleanupImportedProjectItem(projectItem) {
-        if (keepInBin || !projectItem) return "kept";
-        try {
-          if (typeof projectItem.remove === "function" && projectItem.remove()) return "removed";
-          if (typeof projectItem.moveBin === "function" && typeof rootItem.createBin === "function") {
-            var deleteBin = rootItem.createBin("SubtitlePilot Temp Delete " + new Date().getTime());
-            if (deleteBin && typeof deleteBin.deleteBin === "function") {
-              projectItem.moveBin(deleteBin);
-              return deleteBin.deleteBin() ? "removed_via_temp_bin" : "temp_bin_delete_returned_false";
-            }
-          }
-          return "remove_not_supported";
-        } catch (cleanupErr) {
-          return "remove_failed: " + cleanupErr.toString();
-        }
-      }
 
       var existingTargetItems = [];
       for (var beforeIndex = 0; beforeIndex < importTarget.children.numItems; beforeIndex++) {
@@ -307,7 +294,16 @@ $._PPP_ = {
         try {
           var result = seq.createCaptionTrack(importedItem, startTimeSeconds);
           if (result) {
-            return autocaptionJSONStringify({ success: true, mode: "track", cleanupResult: cleanupImportedProjectItem(importedItem) });
+            var cleanupResult = "kept";
+            if (!keepInBin) {
+              try {
+                // deleteBin returns 0 on success; only delete this import's dedicated bin.
+                cleanupResult = importTarget.deleteBin() === 0 ? "removed" : "failed";
+              } catch (cleanupErr) {
+                cleanupResult = "failed: " + cleanupErr.toString();
+              }
+            }
+            return autocaptionJSONStringify({ success: true, mode: "track", cleanupResult: cleanupResult });
           }
           debugLog.push("createCaptionTrack returned false");
         } catch (trackErr) {

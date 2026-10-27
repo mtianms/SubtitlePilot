@@ -90,7 +90,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   const end = source.lastIndexOf("})();");
   const exposed = `globalThis.panel = {
     state, elements, startTranscription, cancelTranscription, handleExportResult,
-    exportSequenceAudio, deleteIndividualModel, deleteModelsCache,
+    exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
     setConfirmation(fn) { showConfirmDialog = fn; }
@@ -212,7 +212,7 @@ function exportPanel(t, onExport) {
   });
 }
 
-test("a completed direct export accepts its stable valid WAV without deleting it", async (t) => {
+test("a confirmed direct export releases a valid WAV without a stability delay", async (t) => {
   const wav = Buffer.alloc(2044);
   wav.write("RIFF");
   wav.writeUInt32LE(wav.length - 8, 4);
@@ -231,7 +231,32 @@ test("a completed direct export accepts its stable valid WAV without deleting it
     return JSON.stringify({ success: true, timelineDurationSeconds: 10 });
   });
   const exporting = panel.exportSequenceAudio(sequence.projectPath, sequence.sequenceName, sequence.sequenceId, false, sequence.range);
+  let settled = false;
+  exporting.then(() => { settled = true; });
   await new Promise(setImmediate);
+  assert.equal(settled, true, "Premiere already completed export and the WAV is valid");
+  const result = await exporting;
+  assert.equal(result.success, true);
+  assert.deepEqual(fs.readFileSync(result.audioPath), wav);
+});
+
+test("a confirmed export still waits for an incomplete WAV before releasing it", async (t) => {
+  let outputPath;
+  const wav = Buffer.alloc(2044);
+  wav.write("RIFF");
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVE", 8);
+  const panel = exportPanel(t, (_sequenceId, _project, output) => {
+    outputPath = output;
+    fs.writeFileSync(output, wav.subarray(0, 1200));
+    return JSON.stringify({ success: true });
+  });
+  let settled = false;
+  const exporting = panel.exportSequenceAudio(sequence.projectPath, sequence.sequenceName, sequence.sequenceId, false, sequence.range);
+  exporting.then(() => { settled = true; });
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  fs.writeFileSync(outputPath, wav);
   panel.advance(1000);
   const result = await exporting;
   assert.equal(result.success, true);
@@ -322,3 +347,24 @@ test("an asynchronous model deletion blocks Transcribe until deletion finishes",
   assert.equal(held.state.modelReady, false);
   assert.equal(held.elements.transcribeBtn.disabled, true);
 });
+
+for (const scenario of [
+  { save: false, reply: { success: true, mode: "track" }, keep: false },
+  { save: true, reply: { success: true, mode: "track" }, keep: true },
+  { save: false, reply: { success: true, mode: "bin" }, keep: true },
+  { save: false, reply: { success: false, mode: "track" }, keep: true },
+  { save: false, reply: "EvalScript error.", keep: true },
+]) {
+  test(`SRT cleanup honors Save SRT=${scenario.save} and import=${JSON.stringify(scenario.reply)}`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-srt-cleanup-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const srtPath = path.join(dir, "captions.srt");
+    fs.writeFileSync(srtPath, "1\n00:00:00,000 --> 00:00:01,000\nHello\n");
+    const panel = loadPanel({}, (_script, callback) => callback(
+      typeof scenario.reply === "string" ? scenario.reply : JSON.stringify(scenario.reply),
+    ));
+    panel.state.saveSrtEnabled = scenario.save;
+    await panel.handleTranscriptionComplete({ srtPath, subtitleCount: 1 }, {}, sequence);
+    assert.equal(fs.existsSync(srtPath), scenario.keep);
+  });
+}
