@@ -62,6 +62,7 @@ SubtitlePilot mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP
 - Simpan file SRT opsional.
 - Auto-import SRT ke timeline Premiere Pro bila API caption tersedia.
 - Manajemen model: lihat ukuran model, hapus model tertentu, hapus semua model.
+- Penghapusan model diblokir selama persiapan, export, transkripsi, dan import caption.
 - Diagnostics untuk cek binary, CUDA, folder data, model, dan bridge JSX.
 - Logging normal dan verbose untuk debugging.
 
@@ -89,6 +90,10 @@ Output SRT disimpan di folder project Premiere:
 
 Jika `Save SRT` dimatikan, file SRT sementara dihapus setelah caption berhasil masuk ke timeline.
 
+Hanya satu operasi Transcribe berjalan dalam satu panel. Setelah menekan Cancel saat persiapan, tunggu operasi lama selesai sebelum memulai ulang. Saat export, Cancel tetap tersedia tetapi menunggu respons Premiere agar WAV tidak dihapus ketika masih ditulis. Setelah respons bridge diterima, penantian WAV dibatasi 5 detik dan dapat dibatalkan.
+
+Jika bridge export timeout sebelum Premiere mengonfirmasi penyelesaian, WAV sementara dipertahankan di folder `temp` agar tidak mengganggu export yang mungkin masih berjalan.
+
 ## Konfigurasi
 
 ### Settings panel
@@ -115,6 +120,10 @@ Data user disimpan di folder aplikasi berikut:
 ├─ items\         # file pendukung Premiere
 └─ settings.json  # pengaturan panel
 ```
+
+Settings dibaca ulang dari disk sebelum disimpan. Penulisan memakai `settings.json.lock` agar dua context tidak saling menimpa perubahan. Jika lock sedang dipakai, penyimpanan ditolak dan panel menampilkan error; ubah kembali pengaturan setelah penulisan lain selesai.
+
+Jika aplikasi crash dan lock tertinggal, tutup semua panel SubtitlePilot/Premiere terlebih dahulu, lalu hapus `%APPDATA%\SubtitlePilot\settings.json.lock` sebelum membuka ulang panel. Jangan menghapus lock ketika ada panel yang masih menyimpan settings.
 
 ### Model Whisper
 
@@ -182,6 +191,11 @@ SubtitlePilot/
 - Pastikan `plugin/lib/api.js` bisa dimuat.
 - Pastikan path extension tidak rusak.
 
+### `Premiere bridge failed while reading the active sequence`
+
+- Pastikan sequence aktif di panel Timeline.
+- Salin versi terbaru isi folder `plugin/` ke folder CEP extension, lalu restart Premiere Pro.
+
 ### `Whisper binary not found`
 
 - Jalankan `setup.bat` dari root project.
@@ -207,21 +221,22 @@ SubtitlePilot tetap membuat file SRT. Import manual lewat Premiere Pro bila auto
 
 ## Development
 
-Jalankan self-check tanpa dependency tambahan:
+Jalankan regresi dan self-check tanpa dependency tambahan:
 
 ```bat
+node --test test/srt.test.js test/panel.test.js test/settings.test.js
 node test\self-check.js
 ```
 
-Self-check saat ini memvalidasi helper settings, atomic write, dan ekspor fungsi deteksi GPU.
+Regresi mencakup preservasi dialog dan format SRT, lifecycle Cancel/export, proteksi hapus model, serta penyimpanan settings antar-context. Self-check memvalidasi settings, atomic write, pembacaan context JSX, dan kelengkapan runtime. Pengujian panel memakai batas host terisolasi; export/import nyata tetap perlu dicek di Premiere.
 
 ## Catatan Teknis
 
 - Panel memakai Direct API lewat Node.js di CEP, bukan server lokal.
 - Audio diekspor sebagai WAV memakai preset `plugin/client/assets/AudioWav.epr`.
 - Whisper berjalan lewat `child_process.spawn` dari `plugin/lib/transcribe.js`.
-- SRT diproses ulang untuk formatting, trimming durasi timeline, dan pembersihan echo caption di akhir.
-- Cancel menghentikan proses transkripsi dan download aktif.
+- Helper SRT aktif dan pengujiannya memakai `plugin/lib/srt.js`. Pemrosesan mempertahankan kalimat mirip dan pengulangan pada waktu berbeda; hanya caption dengan teks dan rentang waktu identik yang dihapus. Heuristik penghapusan echo berbasis kemiripan teks tidak dipakai.
+- Cancel menghentikan proses transkripsi dan download aktif. Pembatalan export menunggu respons Premiere sebelum menghentikan polling file dan membersihkan WAV.
 
 ## Lisensi
 

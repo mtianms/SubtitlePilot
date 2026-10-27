@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const srt = require("../plugin/lib/srt");
+const { normalizeFormatterOptions } = require("../plugin/lib/utils");
 
 test("parseTime and formatTime round-trip", () => {
   // formatTime floors to milliseconds, so assert within 1ms tolerance.
@@ -33,7 +34,7 @@ test("processSrtCaptions splits long blocks into balanced chunks", () => {
   const result = srt.processSrtCaptions(
     srtContent,
     4,
-    srt.normalizeFormatterOptions({ removeTrailingCommas: false }),
+    normalizeFormatterOptions({ removePunctuation: false }),
   );
   const blocks = result.split(/\n\s*\n/);
   assert.equal(blocks.length, 3, "10 words / 4 = 3 chunks");
@@ -55,27 +56,45 @@ test("processSrtCaptions leaves short blocks untouched", () => {
   const result = srt.processSrtCaptions(
     srtContent,
     7,
-    srt.normalizeFormatterOptions(),
+    normalizeFormatterOptions(),
   );
   assert.match(result, /short caption/);
   assert.equal(result.split(/\n\s*\n/).length, 1);
 });
 
-test("normalizeSrtTextLines strips periods, trims, and drops trailing commas", () => {
-  const srtContent = [
-    "1",
-    "00:00:00,000 --> 00:00:01,000",
-    "  Hello world.  ",
-    "this line stays,",
-  ].join("\n");
-
-  const result = srt.normalizeSrtTextLines(
-    srtContent,
-    srt.normalizeFormatterOptions(),
+test("normalizeSrtTextLines removes Unicode punctuation and separates dash-joined words", () => {
+  const input = "7\n00:00:00,000 --> 00:00:02,000\n  Hello, world! (test). state-of-the-art kata\u2013sambung\u2011kata.  ";
+  assert.equal(
+    srt.normalizeSrtTextLines(input, normalizeFormatterOptions({ removePunctuation: true })),
+    "7\n00:00:00,000 --> 00:00:02,000\nHello world test state of the art kata sambung kata",
   );
-  assert.doesNotMatch(result, /\./, "periods should be removed");
-  assert.match(result, /Hello world/);
-  assert.match(result, /this line stays$/m, "trailing comma removed on last line");
+});
+
+test("normalizeSrtTextLines preserves punctuation when disabled", () => {
+  const input = "7\n00:00:00,000 --> 00:00:02,000\n  Hello, world! state-of-the-art kata\u2013sambung.  ";
+  assert.equal(
+    srt.normalizeSrtTextLines(input, normalizeFormatterOptions({ removePunctuation: false })),
+    "7\n00:00:00,000 --> 00:00:02,000\nHello, world! state-of-the-art kata\u2013sambung.",
+  );
+});
+
+test("processSrtCaptions applies punctuation and capitalization options to split text", () => {
+  const input = "1\n00:00:00,000 --> 00:00:04,000\nhello, world! goodbye, world!";
+  const cleaned = srt.processSrtCaptions(input, 2, normalizeFormatterOptions({
+    removePunctuation: true,
+    capitalizeSentences: true,
+  }));
+  assert.equal(cleaned, [
+    "1\n00:00:00,000 --> 00:00:02,000\nHello world",
+    "2\n00:00:02,000 --> 00:00:04,000\nGoodbye world",
+  ].join("\n\n"));
+  const preserved = srt.processSrtCaptions(input, 2, normalizeFormatterOptions({
+    removePunctuation: false,
+  }));
+  assert.equal(preserved, [
+    "1\n00:00:00,000 --> 00:00:02,000\nhello, world!",
+    "2\n00:00:02,000 --> 00:00:04,000\ngoodbye, world!",
+  ].join("\n\n"));
 });
 
 test("trimSrtToMaxEndTime caps and renumbers", () => {
@@ -104,56 +123,57 @@ test("trimSrtToMaxEndTime caps and renumbers", () => {
   assert.match(secondBlock[1], /00:00:02,000 --> 00:00:04,000/);
 });
 
-test("removeTrailingEchoCaptions keeps unique trailing captions", () => {
-  const srtContent = [
-    "1",
-    "00:00:00,000 --> 00:00:02,000",
-    "this is the first real caption with enough words",
-    "",
-    "2",
-    "00:00:10,000 --> 00:00:12,000",
-    "a completely different final sentence for the timeline",
-  ].join("\n");
-
-  const result = srt.removeTrailingEchoCaptions(srtContent, 12);
-  assert.equal(result, srtContent, "non-repeating tail must be preserved");
-});
-
-test("isEchoOfEarlierCaption flags exact duplicates", () => {
+test("trimSrtToMaxEndTime clips a crossing caption even when none are removed", () => {
+  const input = "1\n00:00:09,000 --> 00:00:12,000\nCrosses the timeline end";
   assert.equal(
-    srt.isEchoOfEarlierCaption(
-      "thank you for watching this short video tutorial today",
-      "thank you for watching this short video tutorial today",
-    ),
-    true,
+    srt.trimSrtToMaxEndTime(input, 10),
+    "1\n00:00:09,000 --> 00:00:10,000\nCrosses the timeline end",
   );
 });
 
-test("isEchoOfEarlierCaption rejects unrelated captions", () => {
-  assert.equal(
-    srt.isEchoOfEarlierCaption(
-      "completely different content here that shares nothing",
-      "thank you for watching this short video tutorial today",
-    ),
-    false,
-  );
+test("trimSrtToMaxEndTime removes captions starting exactly at the boundary", () => {
+  assert.equal(srt.trimSrtToMaxEndTime(
+    "1\n00:00:10,000 --> 00:00:12,000\nOutside the timeline",
+    10,
+  ), "");
 });
 
-test("removeTrailingEchoCaptions guards on timeline-end and gap conditions", () => {
-  // Verify each guard is exercised by the helper functions without having
-  // to construct a sample that satisfies every guard simultaneously. The
-  // full happy-path is covered by manual integration tests; here we ensure
-  // the guard predicates behave as expected.
-  const blocks = srt.parseSrtBlocks(
-    [
-      "1",
-      "00:00:00,000 --> 00:00:02,000",
-      "this is the first real caption with enough words",
-    ].join("\n"),
-  );
-  assert.equal(blocks.length, 1);
-  // Single block: trimStart=0 with no maxEndTime falls back to last block's
-  // endTime, so 0.0 >= 2.0 * 0.8 (1.6) is false.
-  assert.equal(srt.isNearTimelineEnd(blocks, 0, null), false);
-  assert.equal(srt.hasGapBeforeBlock(blocks, 0, 0.5), false);
+test("removeDuplicateCaptions preserves differing negation and word order", () => {
+  const input = [
+    "1\n00:00:00,000 --> 00:00:02,000\nI do want to keep this caption exactly as spoken today",
+    "2\n00:00:02,500 --> 00:00:04,000\nI do not want to keep this caption exactly as spoken today",
+    "3\n00:00:04,500 --> 00:00:06,000\ntoday I do want to keep this caption exactly as spoken",
+  ].join("\n\n");
+  assert.equal(srt.removeDuplicateCaptions(input), input);
+});
+
+test("removeDuplicateCaptions preserves exact repetitions at different times including the tail", () => {
+  const input = [
+    "1\n00:00:00,000 --> 00:00:02,000\nOpening line with enough words",
+    "2\n00:00:02,500 --> 00:00:04,000\nOpening line with enough words",
+    "3\n00:00:05,000 --> 00:00:06,000\nReal middle caption here",
+    "4\n00:00:12,000 --> 00:00:13,000\nOpening line with enough words",
+    "5\n00:00:13,600 --> 00:00:14,000\nOpening line with enough words",
+  ].join("\n\n");
+  assert.equal(srt.removeDuplicateCaptions(input), input);
+});
+
+test("removeDuplicateCaptions preserves Unicode, case, punctuation, and whitespace differences at identical times", () => {
+  const texts = ["café", "cafe", "cafe\u0301", "東京", "京都", "hello!", "hello?", "Hello!", "hello! "];
+  const input = texts.map((text, index) =>
+    `${index + 1}\n00:00:00,000 --> 00:00:02,000\n${text}`,
+  ).join("\n\n");
+  assert.equal(srt.removeDuplicateCaptions(input), input);
+});
+
+test("removeDuplicateCaptions removes only identical timed records and renumbers without extending speech", () => {
+  const input = [
+    "5\n00:00:00,000 --> 00:00:02,000\nRepeated\ncaption",
+    "8\n00:00:00,000 --> 00:00:03,000\nRepeated\ncaption",
+    "9\n00:00:00,000 --> 00:00:02,000\nRepeated\ncaption",
+  ].join("\n\n") + "\n";
+  assert.equal(srt.removeDuplicateCaptions(input), [
+    "1\n00:00:00,000 --> 00:00:02,000\nRepeated\ncaption",
+    "2\n00:00:00,000 --> 00:00:03,000\nRepeated\ncaption",
+  ].join("\n\n"));
 });

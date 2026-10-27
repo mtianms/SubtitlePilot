@@ -160,6 +160,7 @@
     gpuAvailabilityKnown: false,
     gpuLogged: false,
     settingsLoaded: false,
+    operationInProgress: false,
     isExporting: false,
     cancelRequested: false,
     controlsDisabled: false,
@@ -458,6 +459,7 @@
 
   const EVAL_SCRIPT_TIMEOUT_MS = 30000;
   const EXPORT_EVAL_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+  const EXPORT_FILE_READY_TIMEOUT_MS = 5000;
 
   function isEvalScriptFailure(result) {
     return (
@@ -1178,7 +1180,7 @@
           : "status-text offline";
 
       // Enable controls ONLY if not busy
-      if (!state.currentJobId && !state.setupInProgress && !state.isExporting) {
+      if (!state.operationInProgress && !state.currentJobId && !state.setupInProgress && !state.isExporting) {
         setControlsDisabled(false);
         elements.transcribeBtn.disabled =
           !setupReady || !startupReady || !state.modelReady;
@@ -1219,6 +1221,11 @@
   function setControlsDisabled(disabled) {
     state.controlsDisabled = disabled;
     if (elements.deleteModelsBtn) elements.deleteModelsBtn.disabled = disabled;
+    if (elements.modelsList) {
+      elements.modelsList.querySelectorAll(".model-delete-btn").forEach((button) => {
+        button.disabled = disabled;
+      });
+    }
 
     [elements.modelDropdown, elements.languageDropdown].forEach((dropdown) => {
       if (!dropdown) return;
@@ -1326,12 +1333,7 @@
       logVerbose(error.message);
     } finally {
       state.setupInProgress = false;
-      setButtonState(
-        state.apiReady && state.setupComplete && state.startupReady
-          ? "ready"
-          : "disabled",
-        state.setupComplete ? null : "Setup required",
-      );
+      if (!state.operationInProgress) resetTranscribeUI();
     }
   }
 
@@ -1400,7 +1402,7 @@
    * @returns {Promise<void>}
    */
   async function startTranscription() {
-    if (state.currentJobId || state.isExporting) return;
+    if (state.operationInProgress || state.currentJobId || state.isExporting || state.controlsDisabled) return;
     if (!state.apiReady || !DirectAPI) {
       log("Plugin not ready", "error");
       setButtonState("disabled", "Plugin not ready");
@@ -1419,12 +1421,13 @@
       return;
     }
 
+    state.operationInProgress = true;
     state.cancelRequested = false;
-    setButtonState("transcribing", "Preparing...");
 
     let pendingAudioPath = null;
 
     try {
+      setButtonState("transcribing", "Preparing...");
       if (!state.setupComplete) {
         log("Setup required. Verifying dependencies...", "info");
         await runSetup();
@@ -1463,7 +1466,7 @@
       }
 
       state.isExporting = true;
-      setButtonState("disabled", "Exporting Audio...");
+      setButtonState("transcribing", "Exporting Audio...");
       const exportResult = await exportSequenceAudio(
         projectPath,
         sequenceName,
@@ -1471,17 +1474,18 @@
         state.useInOutRange,
         sequenceContext.range,
       );
+      state.isExporting = false;
       pendingAudioPath = exportResult && exportResult.audioPath;
       const audioPath =
         typeof exportResult === "string"
           ? exportResult
           : exportResult && exportResult.audioPath;
 
-      if (!audioPath || !exportResult || typeof exportResult !== "object" || !exportResult.success) {
-        throw new Error("Failed to export audio from sequence.");
-      }
       if (state.cancelRequested) {
         throw new Error("Transcription cancelled");
+      }
+      if (!audioPath || !exportResult || typeof exportResult !== "object" || !exportResult.success) {
+        throw new Error("Failed to export audio from sequence.");
       }
 
       await runTranscription(audioPath, projectPath, sequenceName, {
@@ -1509,14 +1513,8 @@
       cleanupTemporaryAudio(pendingAudioPath);
       state.cancelRequested = false;
       state.isExporting = false;
-      if (!state.currentJobId && !state.setupInProgress) {
-        setButtonState(
-          state.apiReady && state.setupComplete && state.startupReady
-            ? "ready"
-            : "disabled",
-          state.setupComplete ? null : "Setup required",
-        );
-      }
+      state.operationInProgress = false;
+      if (!state.setupInProgress) resetTranscribeUI();
     }
   }
 
@@ -1635,6 +1633,7 @@
       log("Premiere bridge failed to load", "error");
       return null;
     }
+    if (state.cancelRequested) return null;
 
     let outputWav = null;
 
@@ -1677,8 +1676,9 @@
       try {
         result = await evalScriptWithTimeout(csInterface, script, EXPORT_EVAL_TIMEOUT_MS);
       } catch (error) {
-        logVerbose(`Export bridge failed: ${error.message}`);
-        result = "EvalScript error.";
+        log("Premiere export did not finish. Temporary audio was kept because Premiere may still be writing.", "error");
+        logVerbose(`${error.message} | ${outputWav}`);
+        return { success: false };
       }
 
       return new Promise((resolve) =>
@@ -1733,6 +1733,10 @@
 
     return new Promise((resolve) => {
       const check = () => {
+        if (state.cancelRequested) {
+          resolve(null);
+          return;
+        }
         const stats = getReadyFileStats(filePath, fs);
         if (stats) {
           if (stats.size === lastSize) {
@@ -1795,11 +1799,11 @@
     // First check: EvalScript error but file might exist
     if (isEvalScriptFailure(result) || !result) {
       logVerbose("Script returned error, checking if file exists anyway...");
-      waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
+      waitForFileReady(outputWav, fs, EXPORT_FILE_READY_TIMEOUT_MS).then((stats) => {
         if (resolveIfReady(stats, fallbackMeta)) {
           logVerbose("Export succeeded despite script error");
         } else {
-          log("Audio export failed", "error");
+          if (!state.cancelRequested) log("Audio export failed", "error");
           resolve({ success: false, audioPath: outputWav });
         }
       });
@@ -1812,16 +1816,16 @@
         logVerbose(`Export debug: ${data.debug.join(" | ")}`);
       }
       if (data.success) {
-        waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
+        waitForFileReady(outputWav, fs, EXPORT_FILE_READY_TIMEOUT_MS).then((stats) => {
           if (resolveIfReady(stats, data)) {
             return;
           } else {
-            log("Export file not created", "error");
+            if (!state.cancelRequested) log("Export file not created", "error");
             resolve({ success: false, audioPath: outputWav });
           }
         });
       } else {
-        log("Audio export failed", "error");
+        if (!state.cancelRequested) log("Audio export failed", "error");
         logVerbose(`Reason: ${data.message}`);
         if (data.debug) {
           logVerbose(`Debug info: ${data.debug.join(" | ")}`);
@@ -1831,11 +1835,11 @@
     } catch (e) {
       // JSON parse error, but maybe file exists
       logVerbose(`Script result parse error: ${e.message}`);
-      waitForFileReady(outputWav, fs, 30 * 60 * 1000).then((stats) => {
+      waitForFileReady(outputWav, fs, EXPORT_FILE_READY_TIMEOUT_MS).then((stats) => {
         if (resolveIfReady(stats, fallbackMeta)) {
           logVerbose("File exists despite parse error");
         } else {
-          log("Audio export failed", "error");
+          if (!state.cancelRequested) log("Audio export failed", "error");
           logVerbose(`Raw result: ${result}`);
           resolve({ success: false, audioPath: outputWav });
         }
@@ -2002,21 +2006,23 @@
 
       if (state.setupInProgress) {
         log("Setup cancelled", "warning");
-        state.setupInProgress = false;
       } else if (state.currentJobId) {
         log("Transcription cancelled", "warning");
       } else if (state.isExporting) {
         log("Export cancellation requested; waiting for Premiere to finish safely", "warning");
+      } else if (state.operationInProgress) {
+        log("Cancellation requested; waiting for preparation to finish", "warning");
       }
     } catch (error) {
       log("Cancel failed", "error");
       logVerbose(error.message);
     }
-    if (!state.isExporting && !state.currentJobId) resetTranscribeUI();
+    if (!state.operationInProgress && !state.isExporting && !state.currentJobId) resetTranscribeUI();
   }
 
   function resetTranscribeUI() {
     state.currentJobId = null;
+    if (state.operationInProgress) return;
     setButtonState(
       state.apiReady && state.setupComplete && state.startupReady
         ? "ready"
@@ -2336,7 +2342,7 @@
           ? `${(totalMB / 1024).toFixed(1)} GB total`
           : `${totalMB} MB total`;
       elements.modelsTotalSize.textContent = totalStr;
-      elements.deleteModelsBtn.disabled = false;
+      elements.deleteModelsBtn.disabled = state.controlsDisabled || state.operationInProgress;
 
       // Build model list DOM (safe)
       while (elements.modelsList.firstChild) {
@@ -2375,6 +2381,7 @@
         btn.className = "model-delete-btn";
         btn.dataset.modelKey = model.key;
         btn.title = `Delete ${model.name} model`;
+        btn.disabled = state.controlsDisabled || state.operationInProgress;
 
         const img = document.createElement("img");
         img.src = "assets/trash.svg";
@@ -2412,6 +2419,7 @@
    * Delete a specific model
    */
   async function deleteIndividualModel(modelKey, buttonElement) {
+    if (state.operationInProgress || state.controlsDisabled) return;
     const modelItem = buttonElement.closest(".model-item");
     const modelName = modelItem.querySelector(".model-name").textContent;
 
@@ -2420,9 +2428,12 @@
       `This will delete the ${modelName} model (${modelItem.querySelector(".model-size").textContent}). It will be re-downloaded when needed. Continue?`,
     );
 
-    if (!confirmed) return;
+    if (!confirmed || state.operationInProgress || state.controlsDisabled) return;
+
+    state.operationInProgress = true;
 
     try {
+      setButtonState("disabled", "Deleting Model...");
       // Show loading state (CSS handles hiding icon and showing spinner)
       buttonElement.classList.add("deleting");
 
@@ -2436,9 +2447,6 @@
       if (modelKey === state.selectedModel) {
         state.modelReady = false;
         updateModelAvailabilityUI();
-        if (state.startupReady && state.setupComplete) {
-          setButtonState("ready");
-        }
       }
 
       // Animate removal
@@ -2454,6 +2462,9 @@
       buttonElement.classList.remove("deleting");
       log(`Failed to delete ${modelName} model`, "error");
       logVerbose(error.message);
+    } finally {
+      state.operationInProgress = false;
+      resetTranscribeUI();
     }
   }
 
@@ -2515,6 +2526,7 @@
       }
       return;
     }
+    if (state.operationInProgress || state.controlsDisabled) return;
 
     // --- UI SETUP START ---
     // Temporary cancel handler for this download (non-destructive)
@@ -2724,14 +2736,18 @@
    * @returns {Promise<void>}
    */
   async function deleteModelsCache() {
+    if (state.operationInProgress || state.controlsDisabled) return;
     const confirmed = await showConfirmDialog(
       "Delete All AI Models",
       "This will delete ALL downloaded AI models to free up disk space. They will be re-downloaded when needed. Continue?",
     );
 
-    if (!confirmed) return;
+    if (!confirmed || state.operationInProgress || state.controlsDisabled) return;
+
+    state.operationInProgress = true;
 
     try {
+      setButtonState("disabled", "Clearing Models...");
       elements.uninstallStatus.textContent = "Clearing all AI models...";
       elements.uninstallStatus.className = "status-message";
       elements.uninstallStatus.classList.remove("hidden");
@@ -2745,9 +2761,6 @@
 
       state.modelReady = false;
       updateModelAvailabilityUI();
-      if (state.startupReady && state.setupComplete) {
-        setButtonState("ready");
-      }
 
       elements.uninstallStatus.textContent =
         "All AI models cleared successfully";
@@ -2761,6 +2774,9 @@
       elements.uninstallStatus.classList.add("error");
       log("Failed to clear AI models", "error");
       logVerbose(error.message);
+    } finally {
+      state.operationInProgress = false;
+      resetTranscribeUI();
     }
   }
 
@@ -3088,9 +3104,13 @@
 
       const payload = {};
       payload[key] = value;
-      DirectAPI.saveSettings(payload);
+      const result = DirectAPI.saveSettings(payload);
+      if (!result || !result.success) {
+        log("Settings were not saved. Check write access and settings.json.lock in the data folder before retrying.", "error");
+      }
     } catch (e) {
       logVerbose("Failed to save setting: " + e.message);
+      log("Settings were not saved. See System Logs for details.", "error");
     }
   }
 

@@ -3,6 +3,60 @@
  * Handles direct communication with Premiere Pro API
  */
 
+function autocaptionJSONStringify(value) {
+  if (typeof JSON !== "undefined" && JSON && typeof JSON.stringify === "function") {
+    return JSON.stringify(value);
+  }
+
+  function quote(text) {
+    return "\"" + String(text).replace(/[\\\"\x00-\x1f]/g, function (character) {
+      switch (character) {
+        case "\\": return "\\\\";
+        case "\"": return "\\\"";
+        case "\b": return "\\b";
+        case "\f": return "\\f";
+        case "\n": return "\\n";
+        case "\r": return "\\r";
+        case "\t": return "\\t";
+        default:
+          return "\\u" + ("0000" + character.charCodeAt(0).toString(16)).slice(-4);
+      }
+    }) + "\"";
+  }
+
+  function serialize(item) {
+    if (item === null) return "null";
+    var type = typeof item;
+    if (type === "string") return quote(item);
+    if (type === "number") return isFinite(item) ? String(item) : "null";
+    if (type === "boolean") return item ? "true" : "false";
+    if (type === "undefined" || type === "function") return undefined;
+
+    if (item instanceof Array) {
+      var values = [];
+      for (var i = 0; i < item.length; i++) {
+        var arrayValue = serialize(item[i]);
+        values.push(arrayValue === undefined ? "null" : arrayValue);
+      }
+      return "[" + values.join(",") + "]";
+    }
+
+    if (type === "object") {
+      var properties = [];
+      for (var key in item) {
+        if (Object.prototype.hasOwnProperty.call(item, key)) {
+          var objectValue = serialize(item[key]);
+          if (objectValue !== undefined) properties.push(quote(key) + ":" + objectValue);
+        }
+      }
+      return "{" + properties.join(",") + "}";
+    }
+    return undefined;
+  }
+
+  return serialize(value);
+}
+
 function autocaptionNormalizeProjectPath(value) {
   return String(value || "").replace(/\\/g, "/").toLowerCase();
 }
@@ -66,9 +120,9 @@ $._PPP_ = {
   getActiveSequenceContext: function () {
     try {
       var seq = app.project && app.project.activeSequence;
-      if (!seq) return JSON.stringify({ success: false, message: "No active sequence" });
+      if (!seq) return autocaptionJSONStringify({ success: false, message: "No active sequence" });
 
-      return JSON.stringify({
+      return autocaptionJSONStringify({
         success: true,
         projectPath: app.project.path ? String(app.project.path) : "",
         sequenceId: seq.sequenceID !== undefined ? String(seq.sequenceID) : "",
@@ -76,7 +130,7 @@ $._PPP_ = {
         range: autocaptionGetSequenceRangeInfo(seq)
       });
     } catch (e) {
-      return JSON.stringify({ success: false, message: "Exception: " + e.toString() });
+      return autocaptionJSONStringify({ success: false, message: "Exception: " + e.toString() });
     }
   },
 
@@ -86,14 +140,14 @@ $._PPP_ = {
 
     try {
       var seq = app.project.activeSequence;
-      if (!seq) return JSON.stringify({ success: false, message: "No active sequence" });
+      if (!seq) return autocaptionJSONStringify({ success: false, message: "No active sequence" });
 
       var actualSequenceId = seq.sequenceID !== undefined ? String(seq.sequenceID) : "";
       if (!expectedSequenceId || actualSequenceId !== String(expectedSequenceId)) {
-        return JSON.stringify({ success: false, message: "Active sequence changed. Please retry." });
+        return autocaptionJSONStringify({ success: false, message: "Active sequence changed. Please retry." });
       }
       if (expectedProjectPath && autocaptionNormalizeProjectPath(app.project.path) !== autocaptionNormalizeProjectPath(expectedProjectPath)) {
-        return JSON.stringify({ success: false, message: "Premiere project changed. Please retry." });
+        return autocaptionJSONStringify({ success: false, message: "Premiere project changed. Please retry." });
       }
 
       var sequenceRange = autocaptionGetSequenceRangeInfo(seq);
@@ -114,7 +168,7 @@ $._PPP_ = {
         if (p2.exists) presetFile = p2;
       }
       if (!presetFile.exists) {
-        return JSON.stringify({ success: false, message: "Audio export preset not found" });
+        return autocaptionJSONStringify({ success: false, message: "Audio export preset not found" });
       }
       var presetFsName = presetFile.fsName;
 
@@ -126,14 +180,14 @@ $._PPP_ = {
       debugSteps.push("Work area type: " + workAreaType);
 
       if (typeof seq.exportAsMediaDirect !== "function") {
-        return JSON.stringify({ success: false, message: "Premiere direct export API unavailable", debug: debugSteps });
+        return autocaptionJSONStringify({ success: false, message: "Premiere direct export API unavailable", debug: debugSteps });
       }
 
       debugSteps.push("Using Premiere exportAsMediaDirect");
       try {
         var directResult = seq.exportAsMediaDirect(outFsName, presetFsName, workAreaType);
         if (directResult) {
-          return JSON.stringify({
+          return autocaptionJSONStringify({
             success: true,
             message: "Premiere direct export completed",
             exportMode: "premiere-direct",
@@ -148,9 +202,9 @@ $._PPP_ = {
         debugSteps.push("Premiere direct export error: " + directErr.toString());
       }
 
-      return JSON.stringify({ success: false, message: "Export failed", debug: debugSteps });
+      return autocaptionJSONStringify({ success: false, message: "Export failed", debug: debugSteps });
     } catch (e) {
-      return JSON.stringify({ success: false, message: "Exception: " + e.toString(), debug: debugSteps });
+      return autocaptionJSONStringify({ success: false, message: "Exception: " + e.toString(), debug: debugSteps });
     }
   },
 
@@ -158,21 +212,21 @@ $._PPP_ = {
     var debugLog = [];
     try {
       var seq = app.project.activeSequence;
-      if (!seq) return JSON.stringify({ success: false, message: "No active sequence", debug: debugLog });
+      if (!seq) return autocaptionJSONStringify({ success: false, message: "No active sequence", debug: debugLog });
 
       function normalizeProjectPath(value) {
         return String(value || "").replace(/\\/g, "/").toLowerCase();
       }
 
       if (!expectedSequenceId || String(seq.sequenceID || "") !== String(expectedSequenceId)) {
-        return JSON.stringify({ success: false, message: "Active sequence changed. SRT was not imported.", debug: debugLog });
+        return autocaptionJSONStringify({ success: false, message: "Active sequence changed. SRT was not imported.", debug: debugLog });
       }
       if (expectedProjectPath && normalizeProjectPath(app.project.path) !== normalizeProjectPath(expectedProjectPath)) {
-        return JSON.stringify({ success: false, message: "Premiere project changed. SRT was not imported.", debug: debugLog });
+        return autocaptionJSONStringify({ success: false, message: "Premiere project changed. SRT was not imported.", debug: debugLog });
       }
 
       var srtFile = new File(srtPath);
-      if (!srtFile.exists) return JSON.stringify({ success: false, message: "SRT file not found at " + srtFile.fsName, debug: debugLog });
+      if (!srtFile.exists) return autocaptionJSONStringify({ success: false, message: "SRT file not found at " + srtFile.fsName, debug: debugLog });
 
       var rootItem = app.project.rootItem;
       var importTarget = rootItem;
@@ -215,7 +269,7 @@ $._PPP_ = {
       }
 
       var importResult = app.project.importFiles([srtFile.fsName], true, importTarget, false);
-      if (!importResult) return JSON.stringify({ success: false, message: "importFiles returned false", debug: debugLog });
+      if (!importResult) return autocaptionJSONStringify({ success: false, message: "importFiles returned false", debug: debugLog });
 
       var importedItem = null;
       var searchName = srtFile.name;
@@ -246,14 +300,14 @@ $._PPP_ = {
       if (!importedItem) {
         var binItems = [];
         for (var b = 0; b < importTarget.children.numItems; b++) binItems.push(importTarget.children[b].name);
-        return JSON.stringify({ success: false, message: "Imported item not found. Items in target: [" + binItems.join(", ") + "]", debug: debugLog });
+        return autocaptionJSONStringify({ success: false, message: "Imported item not found. Items in target: [" + binItems.join(", ") + "]", debug: debugLog });
       }
 
       if (typeof seq.createCaptionTrack === "function") {
         try {
           var result = seq.createCaptionTrack(importedItem, startTimeSeconds);
           if (result) {
-            return JSON.stringify({ success: true, mode: "track", cleanupResult: cleanupImportedProjectItem(importedItem) });
+            return autocaptionJSONStringify({ success: true, mode: "track", cleanupResult: cleanupImportedProjectItem(importedItem) });
           }
           debugLog.push("createCaptionTrack returned false");
         } catch (trackErr) {
@@ -263,9 +317,9 @@ $._PPP_ = {
         debugLog.push("createCaptionTrack not supported");
       }
 
-      return JSON.stringify({ success: true, mode: "bin", message: "SRT imported to project bin", debug: debugLog });
+      return autocaptionJSONStringify({ success: true, mode: "bin", message: "SRT imported to project bin", debug: debugLog });
     } catch (e) {
-      return JSON.stringify({ success: false, message: "Exception: " + e.toString(), debug: debugLog });
+      return autocaptionJSONStringify({ success: false, message: "Exception: " + e.toString(), debug: debugLog });
     }
   }
 };

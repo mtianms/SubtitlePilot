@@ -4,6 +4,22 @@
 
 Memperbaiki temuan audit project SubtitlePilot dengan prioritas bug yang berdampak ke hasil transkripsi, setup runtime, dan stabilitas proses.
 
+## Perbaikan audit lanjutan (2026-10-27)
+
+- **Preservasi dialog:** hapus heuristik kemiripan/echo yang bisa membuang negasi atau pengulangan ucapan asli. Deduplikasi hanya untuk teks dan rentang waktu yang sama, sebelum formatting.
+- **Satu implementasi SRT:** `transcribe.js` memakai helper di `srt.js`; salinan lama dan re-export helper di engine dihapus, seluruh pengujian dimigrasikan.
+- **Kepemilikan operasi:** penanda sibuk berlaku sebelum await pertama sampai persiapan, export, transkripsi, import, dan cleanup selesai. Cancel tidak membuka operasi kedua saat operasi lama masih berjalan.
+- **Pembatalan export:** tombol Cancel tetap tersedia. Pembatalan menunggu respons host; polling WAV setelah respons dibatasi 5 detik dan memeriksa pembatalan. Jika wrapper bridge timeout sebelum host selesai, WAV tidak dihapus.
+- **Proteksi model:** tombol hapus individual dan semua model dinonaktifkan ketika sibuk, termasuk saat daftar dibangun ulang. Handler memeriksa ulang setelah konfirmasi dan mengunci operasi selama penghapusan asynchronous.
+- **Settings antar-context:** baca disk terbaru, kunci eksklusif selama read/merge/atomic-write, dan laporkan kegagalan penyimpanan. Diagnostics tidak lagi menulis ulang settings. JSON lama yang tidak valid/tidak terbaca tidak ditimpa saat save.
+
+Regresi: `test/srt.test.js`, `test/panel.test.js`, `test/settings.test.js`, dan `test/self-check.js`. Smoke browser memakai HTML/JS panel asli dengan batas CEP/Direct API terisolasi: Cancel saat persiapan, Cancel selama export dan polling, tombol hapus model saat export, serta error save settings. Export/import di Premiere nyata belum diverifikasi.
+
+Hasil verifikasi: `node --test test/srt.test.js test/panel.test.js test/settings.test.js` lulus 32/32; `node test/self-check.js` lulus. Smoke browser mengonfirmasi tombol Transcribe tetap terkunci saat Cancel menunggu host, kedua aksi hapus model dinonaktifkan selama export, polling dapat dibatalkan, dan kegagalan save tampil di System Logs. Tidak ada page exception pada smoke akhir.
+
+Lock settings yang tertinggal setelah crash harus dihapus manual hanya setelah semua panel/Premiere ditutup. Bagian di bawah mempertahankan rencana audit sebelumnya.
+
+
 ## Prioritas 1 — Bug correctness
 
 ### 1. Saved manual GPU mode berubah jadi CPU saat startup

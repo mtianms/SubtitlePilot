@@ -5,6 +5,8 @@
  * transcription flow.
  */
 
+const { normalizeFormatterOptions } = require("./utils");
+
 /**
  * Parse SRT timestamp to seconds
  * @param {string} timeStr - Timestamp string (HH:MM:SS,mmm)
@@ -37,14 +39,6 @@ function formatTime(seconds) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
 }
 
-function normalizeFormatterOptions(options = {}) {
-  return {
-    removePeriods: options.removePeriods !== false,
-    removeTrailingCommas: options.removeTrailingCommas !== false,
-    trimWhitespace: options.trimWhitespace !== false,
-    capitalizeSentences: options.capitalizeSentences === true,
-  };
-}
 
 function capitalizeFirstLetter(text) {
   return String(text || "").replace(/^(\s*)([a-zA-ZÀ-ÿ])/, (match, space, char) => {
@@ -53,12 +47,10 @@ function capitalizeFirstLetter(text) {
 }
 
 function cleanSubtitleText(text, formatter = normalizeFormatterOptions()) {
-  let cleaned = formatter.trimWhitespace
-    ? String(text || "").trim().replace(/\s+/g, " ")
-    : String(text || "").trimStart();
+  let cleaned = String(text || "").trim().replace(/\s+/g, " ");
 
-  if (formatter.removeTrailingCommas) {
-    cleaned = cleaned.replace(/,+\s*$/, "");
+  if (formatter.removePunctuation) {
+    cleaned = cleaned.replace(/\p{Pd}+/gu, " ").replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
   }
 
   if (formatter.capitalizeSentences) {
@@ -158,7 +150,7 @@ function processSrtCaptions(
 
 /**
  * Normalize caption text without touching SRT indices or timestamps.
- * Combines period removal, leading trim, and trailing comma cleanup in one pass.
+ * Removes Unicode punctuation and normalizes whitespace when enabled.
  * @param {string} srtContent - Original SRT content
  * @returns {string} Cleaned SRT content
  */
@@ -175,28 +167,7 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
       if (timeLineIndex === -1) return block;
 
       for (let i = timeLineIndex + 1; i < lines.length; i++) {
-        let text = lines[i];
-        if (formatter.trimWhitespace) {
-          text = text.trim().replace(/\s+/g, " ");
-        } else {
-          text = text.trimStart();
-        }
-        if (formatter.removePeriods) {
-          text = text.replace(/\./g, "");
-        }
-        if (formatter.capitalizeSentences) {
-          text = capitalizeFirstLetter(text);
-        }
-        lines[i] = text;
-      }
-
-      if (formatter.removeTrailingCommas) {
-        for (let i = lines.length - 1; i > timeLineIndex; i--) {
-          if (lines[i].trim().length > 0) {
-            lines[i] = lines[i].replace(/,+\s*$/, "");
-            break;
-          }
-        }
+        lines[i] = cleanSubtitleText(lines[i], formatter);
       }
 
       return lines.join("\n");
@@ -205,8 +176,8 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
 }
 
 function parseSrtBlocks(srtContent) {
-  const content = srtContent.replace(/\r\n/g, "\n").trim();
-  if (!content) return [];
+  const content = srtContent.replace(/\r\n/g, "\n");
+  if (!content.trim()) return [];
 
   return content
     .split(/\n\s*\n/)
@@ -239,12 +210,12 @@ function parseSrtBlocks(srtContent) {
     .filter((item) => item.text);
 }
 
-function trimSrtToMaxEndTime(srtContent, maxEndTime, toleranceSeconds = 0.05) {
+function trimSrtToMaxEndTime(srtContent, maxEndTime) {
   const blocks = parseSrtBlocks(srtContent);
   if (blocks.length === 0) return srtContent;
 
   const boundedBlocks = [];
-  const hardLimit = maxEndTime + toleranceSeconds;
+  let changed = false;
 
   for (const block of blocks) {
     if (
@@ -255,7 +226,8 @@ function trimSrtToMaxEndTime(srtContent, maxEndTime, toleranceSeconds = 0.05) {
       continue;
     }
 
-    if (block.startTime >= hardLimit) {
+    if (block.startTime >= maxEndTime) {
+      changed = true;
       continue;
     }
 
@@ -264,114 +236,32 @@ function trimSrtToMaxEndTime(srtContent, maxEndTime, toleranceSeconds = 0.05) {
       lines[block.timeLineIndex] =
         `${formatTime(block.startTime)} --> ${formatTime(maxEndTime)}`;
       boundedBlocks.push(Object.assign({}, block, { block: lines.join("\n") }));
+      changed = true;
       continue;
     }
 
     boundedBlocks.push(block);
   }
 
-  if (boundedBlocks.length === blocks.length) return srtContent;
+  if (!changed && boundedBlocks.length === blocks.length) return srtContent;
   return renumberSrtBlocks(boundedBlocks);
 }
 
-function normalizeTextForComparison(text) {
-  return String(text || "")
-    .toLowerCase()
-    .replace(/[^\w\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function tokenSet(text) {
-  return new Set(normalizeTextForComparison(text).split(" ").filter(Boolean));
-}
-
-function getCommonPrefixLength(leftWords, rightWords) {
-  const max = Math.min(leftWords.length, rightWords.length);
-  let count = 0;
-
-  while (count < max && leftWords[count] === rightWords[count]) {
-    count++;
-  }
-
-  return count;
-}
-
-function isEchoOfEarlierCaption(text, earlierText) {
-  const normalizedText = normalizeTextForComparison(text);
-  const normalizedEarlier = normalizeTextForComparison(earlierText);
-  if (!normalizedText || !normalizedEarlier) return false;
-
-  const words = normalizedText.split(" ");
-  const earlierWords = normalizedEarlier.split(" ");
-  if (words.length < 5) return false;
-
-  if (normalizedText === normalizedEarlier) return true;
-
-  const shorterLength = Math.min(normalizedText.length, normalizedEarlier.length);
-  const longerLength = Math.max(normalizedText.length, normalizedEarlier.length);
-  if (
-    shorterLength >= 24 &&
-    shorterLength / longerLength >= 0.65 &&
-    (normalizedText.includes(normalizedEarlier) ||
-      normalizedEarlier.includes(normalizedText))
-  ) {
-    return true;
-  }
-
-  const prefixLength = getCommonPrefixLength(words, earlierWords);
-  if (prefixLength >= 4 && prefixLength / words.length >= 0.5) {
-    return true;
-  }
-
-  const currentTokens = tokenSet(normalizedText);
-  const earlierTokens = tokenSet(normalizedEarlier);
-  let overlap = 0;
-  for (const token of currentTokens) {
-    if (earlierTokens.has(token)) overlap++;
-  }
-
-  const unionSize = new Set([...currentTokens, ...earlierTokens]).size;
-  return unionSize > 0 && overlap / unionSize >= 0.72;
-}
-
-function hasEarlierEchoMatch(blocks, index) {
-  for (let i = 0; i < index; i++) {
-    if (isEchoOfEarlierCaption(blocks[index].text, blocks[i].text)) {
+function removeDuplicateCaptions(srtContent) {
+  const blocks = parseSrtBlocks(srtContent);
+  const seen = new Set();
+  const kept = blocks.filter((block) => {
+    if (!Number.isFinite(block.startTime) || !Number.isFinite(block.endTime)) {
       return true;
     }
-  }
+    const text = block.lines.slice(block.timeLineIndex + 1).join("\n").replace(/\n+$/, "");
+    const key = JSON.stringify([block.startTime, block.endTime, text]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 
-  return false;
-}
-
-function hasGapBeforeBlock(blocks, index, minGapSeconds) {
-  if (index <= 0) return false;
-  const current = blocks[index];
-  const previous = blocks[index - 1];
-
-  if (
-    typeof current.startTime !== "number" ||
-    typeof previous.endTime !== "number"
-  ) {
-    return false;
-  }
-
-  return current.startTime - previous.endTime >= minGapSeconds;
-}
-
-function isNearTimelineEnd(blocks, index, maxEndTime) {
-  const block = blocks[index];
-  if (!block || typeof block.startTime !== "number") return true;
-
-  if (maxEndTime && maxEndTime > 0) {
-    return block.startTime >= maxEndTime * 0.8;
-  }
-
-  const lastBlock = blocks[blocks.length - 1];
-  if (!lastBlock || typeof lastBlock.endTime !== "number") return true;
-
-  return block.startTime >= lastBlock.endTime * 0.8;
+  return kept.length === blocks.length ? srtContent : renumberSrtBlocks(kept);
 }
 
 function renumberSrtBlocks(blocks) {
@@ -386,55 +276,12 @@ function renumberSrtBlocks(blocks) {
     .join("\n\n");
 }
 
-function renumberSingleBlock(block, index) {
-  const lines = block.split("\n");
-  const timeLineIndex = lines.findIndex((line) => line.includes("-->"));
-  if (timeLineIndex === -1) return block;
-  return [String(index), ...lines.slice(timeLineIndex)].join("\n");
-}
-
-/**
- * Remove repeated hallucinated captions that appear only at the very end.
- * The guard requires at least two trailing echo blocks, so valid repeated
- * slogans/refrains are not removed just because they close the sequence.
- * @param {string} srtContent - Original SRT content
- * @param {number|null} maxEndTime - Valid timeline/audio end in seconds
- * @returns {string} SRT without trailing repeated hallucination blocks
- */
-function removeTrailingEchoCaptions(srtContent, maxEndTime = null) {
-  const blocks = parseSrtBlocks(srtContent);
-  if (blocks.length < 3) return srtContent;
-
-  let trimStart = blocks.length;
-
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    if (!hasEarlierEchoMatch(blocks, i)) break;
-    trimStart = i;
-  }
-
-  const trailingEchoCount = blocks.length - trimStart;
-  if (trailingEchoCount < 2) return srtContent;
-  if (!isNearTimelineEnd(blocks, trimStart, maxEndTime)) return srtContent;
-  if (!hasGapBeforeBlock(blocks, trimStart, 0.5)) return srtContent;
-
-  return renumberSrtBlocks(blocks.slice(0, trimStart));
-}
 
 module.exports = {
   parseTime,
   formatTime,
-  normalizeFormatterOptions,
-  capitalizeFirstLetter,
-  cleanSubtitleText,
   processSrtCaptions,
   normalizeSrtTextLines,
-  parseSrtBlocks,
   trimSrtToMaxEndTime,
-  removeTrailingEchoCaptions,
-  renumberSrtBlocks,
-  // Exposed for tests
-  isEchoOfEarlierCaption,
-  hasEarlierEchoMatch,
-  hasGapBeforeBlock,
-  isNearTimelineEnd,
+  removeDuplicateCaptions,
 };

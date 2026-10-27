@@ -19,8 +19,7 @@ const {
   normalizeFormatterOptions,
 } = require("./utils");
 
-// Lightweight in-memory caches to reduce repeated disk I/O.
-let settingsCache = null;
+// Lightweight model cache to reduce repeated disk I/O.
 let modelsCache = null;
 let modelsCacheTime = 0;
 const MODELS_CACHE_TTL_MS = 1500;
@@ -43,29 +42,32 @@ function applyLoggingSettings(settings = {}) {
 // Settings Functions (merged from settings.js)
 // ============================================================================
 
+function readSettingsFromDisk() {
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8"));
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+    parsed = {};
+  }
+  const validation = validateSettings(parsed);
+  if (!validation.valid) {
+    logger.warn(
+      `Settings validation warnings: ${validation.errors.join(", ")}`,
+    );
+  }
+  return validation;
+}
+
 /**
  * Get settings from JSON file
  * @returns {object} Settings object
  */
 function getSettingsFromFile() {
-  if (settingsCache) {
-    applyLoggingSettings(settingsCache);
-    return { ...settingsCache };
-  }
-
   try {
-    if (fs.existsSync(paths.SETTINGS_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8"));
-      const validation = validateSettings(parsed);
-      if (!validation.valid) {
-        logger.warn(
-          `Settings validation warnings: ${validation.errors.join(", ")}`,
-        );
-      }
-      settingsCache = validation.sanitized;
-      applyLoggingSettings(settingsCache);
-      return { ...settingsCache };
-    }
+    const { sanitized } = readSettingsFromDisk();
+    applyLoggingSettings(sanitized);
+    return sanitized;
   } catch (e) {
     logger.error("Error reading settings", e);
   }
@@ -79,6 +81,8 @@ function getSettingsFromFile() {
  * @returns {boolean} True if saved successfully
  */
 function saveSettingsToFile(settings) {
+  const lockPath = `${paths.SETTINGS_PATH}.lock`;
+  let lockFd;
   try {
     // Validate settings before saving
     const validation = validateSettings(settings);
@@ -89,16 +93,38 @@ function saveSettingsToFile(settings) {
     }
 
     paths.ensureDirectories();
-    const current = getSettingsFromFile();
-    const updated = { ...current, ...validation.sanitized };
+    lockFd = fs.openSync(lockPath, "wx");
+    const current = readSettingsFromDisk();
+    if (!current.valid) {
+      throw new Error("Existing settings are invalid; repair the settings file before saving.");
+    }
+    const updated = { ...current.sanitized, ...validation.sanitized };
     writeFileAtomic(paths.SETTINGS_PATH, JSON.stringify(updated, null, 2));
-    settingsCache = updated;
     applyLoggingSettings(updated);
     logger.debug("Settings saved successfully");
     return true;
   } catch (e) {
-    logger.error("Error saving settings", e);
+    if (lockFd === undefined && e.code === "EEXIST") {
+      logger.error(
+        `Settings are locked: ${lockPath}. Close other SubtitlePilot panels and retry. If a previous process crashed, remove this lock file only after all panels are closed.`,
+        e,
+      );
+    } else {
+      logger.error("Error saving settings", e);
+    }
     return false;
+  } finally {
+    if (lockFd !== undefined) {
+      try {
+        try {
+          fs.closeSync(lockFd);
+        } finally {
+          fs.unlinkSync(lockPath);
+        }
+      } catch (e) {
+        logger.error(`Could not release settings lock: ${lockPath}`, e);
+      }
+    }
   }
 }
 
@@ -249,17 +275,16 @@ function collectDiagnostics() {
   try {
     const settingsDir = path.dirname(paths.SETTINGS_PATH);
     checkDirectoryWritable(settingsDir, "Settings folder", checks);
-    const currentSettings = fs.existsSync(paths.SETTINGS_PATH)
-      ? JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8"))
-      : {};
-    writeFileAtomic(paths.SETTINGS_PATH, JSON.stringify(currentSettings, null, 2));
-    settingsCache = currentSettings;
-    applyLoggingSettings(settingsCache);
+    const current = readSettingsFromDisk();
+    if (!current.valid) throw new Error("Existing settings are invalid.");
+    if (fs.existsSync(paths.SETTINGS_PATH)) {
+      fs.accessSync(paths.SETTINGS_PATH, fs.constants.W_OK);
+    }
     addDiagnostic(
       checks,
       "ok",
       "Settings file",
-      "Readable and writable",
+      "Readable; write access and folder probe passed",
       paths.SETTINGS_PATH,
     );
   } catch (e) {
