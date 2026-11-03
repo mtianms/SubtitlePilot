@@ -11,6 +11,7 @@ const paths = require("./paths");
 const gpuDetect = require("./gpu-detect");
 const transcribeLib = require("./transcribe");
 const downloader = require("./downloader");
+const { withModelStorageLock } = require("./model-storage");
 const logger = require("./logger");
 const {
   validateSettings,
@@ -132,14 +133,13 @@ function saveSettingsToFile(settings) {
  * Cleanup models (delete all downloaded models)
  */
 async function cleanupModelsFromDisk() {
-  if (transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads()) {
-    throw new Error("Cannot delete models while a transcription or model download is active.");
-  }
-  await fs.promises.rm(paths.MODELS_DIR, { recursive: true, force: true });
-  await fs.promises.mkdir(paths.MODELS_DIR, { recursive: true });
-  invalidateModelsCache();
-  logger.info("All models deleted");
-  transcribeLib.clearPreparedModels();
+  return withModelStorageLock(paths.MODELS_DIR, async () => {
+    await fs.promises.rm(paths.MODELS_DIR, { recursive: true, force: true });
+    await fs.promises.mkdir(paths.MODELS_DIR, { recursive: true });
+    invalidateModelsCache();
+    logger.info("All models deleted");
+    transcribeLib.clearPreparedModels();
+  });
 }
 
 /**
@@ -200,21 +200,17 @@ async function deleteModelFromDisk(modelKey) {
     return false;
   }
 
-  if (transcribeLib.isModelActive(modelKey) || downloader.hasActiveDownloads()) {
-    logger.warn(`Rejected model delete while work is active: ${modelKey}`);
+  return withModelStorageLock(paths.MODELS_DIR, async () => {
+    const modelPath = path.join(paths.MODELS_DIR, `ggml-${modelKey}.bin`);
+    if (fs.existsSync(modelPath)) {
+      await fs.promises.unlink(modelPath);
+      invalidateModelsCache();
+      transcribeLib.invalidatePreparedModel(modelKey);
+      logger.info(`Model deleted: ${modelKey}`);
+      return true;
+    }
     return false;
-  }
-
-  const modelPath = path.join(paths.MODELS_DIR, `ggml-${modelKey}.bin`);
-
-  if (fs.existsSync(modelPath)) {
-    await fs.promises.unlink(modelPath);
-    invalidateModelsCache();
-    transcribeLib.invalidatePreparedModel(modelKey);
-    logger.info(`Model deleted: ${modelKey}`);
-    return true;
-  }
-  return false;
+  });
 }
 
 function addDiagnostic(checks, status, label, message, detail = "") {
@@ -620,16 +616,18 @@ const DirectAPI = {
    * @returns {object} Delete result
    */
   async deleteModel(modelKey) {
-    const deleted = await deleteModelFromDisk(modelKey);
-    const busy = transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads();
-    return {
-      success: deleted,
-      message: deleted
-        ? `Model ${modelKey} deleted`
-        : busy
-          ? "Model storage is busy; stop the active job/download first"
-          : "Model not found",
-    };
+    try {
+      const deleted = await deleteModelFromDisk(modelKey);
+      return {
+        success: deleted,
+        message: deleted ? `Model ${modelKey} deleted` : "Model not found",
+      };
+    } catch (error) {
+      if (error.code === "MODEL_STORAGE_BUSY") {
+        return { success: false, message: error.message };
+      }
+      throw error;
+    }
   },
 
   /**
@@ -661,7 +659,6 @@ const DirectAPI = {
     paths.ensureDirectories();
     await downloader.downloadModel(modelKey, paths.MODELS_DIR, onProgress);
     invalidateModelsCache();
-    transcribeLib.markModelReady(modelKey);
     return { success: true };
   },
 

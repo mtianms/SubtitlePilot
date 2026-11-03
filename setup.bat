@@ -38,7 +38,7 @@ call :verify_sha256 "%ZIP_PATH%" "%RUNTIME_SHA256%"
 if errorlevel 1 goto :checksum_failed
 
 echo Extracting runtime...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Force -LiteralPath '%ZIP_PATH%' -DestinationPath '%TEMP_DIR%'"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Force -LiteralPath $env:ZIP_PATH -DestinationPath $env:TEMP_DIR"
 if errorlevel 1 goto :extract_failed
 
 call :validate_runtime "%TEMP_DIR%"
@@ -104,8 +104,9 @@ pause
 exit /b 1
 
 :verify_sha256
+set "HASH_PATH=%~1"
 set "ACTUAL_SHA256="
-for /f "delims=" %%H in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "(Get-FileHash -LiteralPath '%~1' -Algorithm SHA256).Hash"') do set "ACTUAL_SHA256=%%H"
+for /f "delims=" %%H in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "(Get-FileHash -LiteralPath $env:HASH_PATH -Algorithm SHA256).Hash"') do set "ACTUAL_SHA256=%%H"
 if /i "%ACTUAL_SHA256%"=="%~2" exit /b 0
 exit /b 1
 

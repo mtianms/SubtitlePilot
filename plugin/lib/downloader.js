@@ -17,6 +17,12 @@ const {
   DOWNLOAD_CONFIG,
   MODEL_INFO,
 } = require("./utils");
+const {
+  withModelStorageLock,
+  isModelDownloadedUnlocked,
+  isModelSizeValid,
+  MODEL_SHA256,
+} = require("./model-storage");
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
@@ -45,21 +51,8 @@ const MODEL_URLS = {
     `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-large-v3.bin`,
 };
 
-const MODEL_SHA256 = {
-  tiny: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
-  "tiny.en": "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
-  base: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
-  "base.en": "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
-  small: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
-  "small.en": "c6138d6d58ecc8322097e0f987c32f1be8bb0a18532a3f88f734d1bbf9c41e5d",
-  medium: "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
-  "medium.en": "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
-  large: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
-  "large-v3": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
-};
 
 const modelDownloadPromises = new Map();
-const verifiedModelCache = new Map();
 
 // Active downloads for cancellation
 const activeDownloads = new Map();
@@ -121,9 +114,13 @@ function downloadFile(
     const settle = (err, value) => {
       if (settled) return;
       settled = true;
-      if (downloadId) activeDownloads.delete(downloadId);
-      if (err) reject(err);
-      else resolve(value);
+      const finish = () => {
+        if (downloadId) activeDownloads.delete(downloadId);
+        if (err) reject(err);
+        else resolve(value);
+      };
+      if (file.closed) finish();
+      else file.once("close", finish);
     };
 
     const file = fs.createWriteStream(destPath);
@@ -141,7 +138,14 @@ function downloadFile(
       settle(err);
     };
 
-    const request = https.get(
+    file.on("error", (err) => {
+      if (downloadState.cancelled) return;
+      logger.error(`File write error: ${err.message}`, err);
+      fail(err);
+    });
+    let request;
+    try {
+      request = https.get(
       url,
       {
         headers: { "User-Agent": DOWNLOAD_CONFIG.USER_AGENT },
@@ -153,9 +157,7 @@ function downloadFile(
             fail(new Error("Too many redirects"));
             return;
           }
-          safeCloseStream(file);
-          safeUnlink(destPath);
-          if (downloadId) activeDownloads.delete(downloadId);
+          response.resume();
           if (!response.headers.location) {
             fail(new Error("Redirect response did not include a Location header"));
             return;
@@ -165,9 +167,14 @@ function downloadFile(
             fail(new Error("Model download redirected to an untrusted host"));
             return;
           }
-          downloadFile(nextUrl, destPath, onProgress, downloadId, expectedSha256, redirectsRemaining - 1)
-            .then((value) => settle(null, value))
-            .catch(settle);
+          file.once("close", () => {
+            safeUnlink(destPath);
+            if (downloadState.cancelled) return;
+            downloadFile(nextUrl, destPath, onProgress, downloadId, expectedSha256, redirectsRemaining - 1)
+              .then((value) => settle(null, value))
+              .catch(settle);
+          });
+          file.destroy();
           return;
         }
 
@@ -227,6 +234,10 @@ function downloadFile(
         });
       },
     );
+    } catch (error) {
+      fail(error);
+      return;
+    }
 
     downloadState.request = request;
 
@@ -245,11 +256,6 @@ function downloadFile(
       fail(err);
     });
 
-    file.on("error", (err) => {
-      if (downloadState.cancelled) return;
-      logger.error(`File write error: ${err.message}`, err);
-      fail(err);
-    });
   });
 }
 
@@ -309,7 +315,9 @@ async function downloadModel(modelName, modelsDir, onProgress = null) {
   const existingPromise = modelDownloadPromises.get(promiseKey);
   if (existingPromise) return existingPromise;
 
-  const promise = downloadModelInternal(modelName, modelsDir, onProgress);
+  const promise = withModelStorageLock(modelsDir, () =>
+    downloadModelInternal(modelName, modelsDir, onProgress),
+  );
   modelDownloadPromises.set(promiseKey, promise);
   try {
     return await promise;
@@ -330,7 +338,7 @@ async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
 
   const expectedSize = MODEL_INFO[modelName]?.expectedSize || null;
   if (fs.existsSync(modelPath)) {
-    if (!(await isModelDownloaded(modelName, modelsDir))) {
+    if (!(await isModelDownloadedUnlocked(modelName, modelsDir))) {
       logger.warn(`Model file looks invalid, re-downloading: ${modelName}`);
       safeUnlink(modelPath);
     } else {
@@ -363,22 +371,6 @@ async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
   }
 }
 
-/**
- * Validate model size to detect incomplete downloads
- * @param {string} modelPath - Path to model file
- * @param {number|null} expectedSizeMB - Expected size in MB
- * @returns {boolean} True if size is acceptable
- */
-function isModelSizeValid(modelPath, expectedSizeMB) {
-  if (!expectedSizeMB) return true;
-  try {
-    const stats = fs.statSync(modelPath);
-    const sizeMB = stats.size / (1024 * 1024);
-    return sizeMB >= expectedSizeMB * 0.9;
-  } catch (e) {
-    return false;
-  }
-}
 
 function replaceFileWithRollback(tempPath, finalPath) {
   const backupPath = `${finalPath}.old`;
@@ -414,38 +406,11 @@ function replaceFileWithRollback(tempPath, finalPath) {
  * @returns {Promise<boolean>} True if model exists and passes requested checks
  */
 async function isModelDownloaded(modelName, modelsDir, options = {}) {
-  const modelPath = path.join(modelsDir, `ggml-${modelName}.bin`);
-  const expectedSize = MODEL_INFO[modelName]?.expectedSize || null;
-  if (!fs.existsSync(modelPath) || !isModelSizeValid(modelPath, expectedSize)) return false;
-
-  if (options.verifyChecksum === false) return true;
-
-  const expectedSha256 = MODEL_SHA256[modelName];
-  if (!expectedSha256) return true;
-
-  try {
-    const stats = fs.statSync(modelPath);
-    const cacheKey = `${modelPath}:${stats.size}:${stats.mtimeMs}`;
-    if (verifiedModelCache.get(modelPath) === cacheKey) return true;
-    const actualSha256 = await hashFileSha256(modelPath);
-    if (actualSha256 !== expectedSha256) return false;
-    verifiedModelCache.set(modelPath, cacheKey);
-    return true;
-  } catch (e) {
-    logger.warn(`Could not verify model checksum: ${modelName}`);
-    return false;
-  }
+  return withModelStorageLock(modelsDir, () =>
+    isModelDownloadedUnlocked(modelName, modelsDir, options),
+  );
 }
 
-function hashFileSha256(filePath) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash("sha256");
-    const stream = fs.createReadStream(filePath);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => resolve(hash.digest("hex")));
-  });
-}
 
 /**
  * Cancel a specific model download

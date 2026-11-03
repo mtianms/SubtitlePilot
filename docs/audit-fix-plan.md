@@ -4,6 +4,21 @@
 
 Memperbaiki temuan audit project SubtitlePilot dengan prioritas bug yang berdampak ke hasil transkripsi, setup runtime, dan stabilitas proses.
 
+## Perbaikan tujuh temuan audit (2026-11-03)
+
+1. **Output antar-context:** nama SRT diklaim dengan sidecar `.srt.lock` eksklusif sampai import dan cleanup selesai. File hasil dan reservasi lama dilewati; pelepasan hanya menghapus reservasi dengan token pemilik yang sama.
+2. **Save SRT:** import dan penghapusan file memakai satu snapshot setting, sehingga perubahan toggle selama respons host tertunda tidak menghapus sumber item yang dipertahankan.
+3. **Model rusak:** error transkripsi diteruskan ke handler pemulihan yang menonaktifkan Transcribe dan mengembalikan tombol download model.
+4. **Model antar-context:** `model-storage.js` memakai `models.lock` di luar folder model. Verifikasi, download, transkripsi, dan penghapusan memakai lock eksklusif yang sama; cancel menunggu penutupan file atau child process sebelum lock dilepas.
+5. **Path setup:** checksum dan ekstraksi PowerShell menerima path melalui environment variable, termasuk path berapostrof dan `&`.
+6. **Keyboard download:** Enter/Space pada tombol download tidak ditelan handler option induk; navigasi panah tetap bekerja.
+7. **Jumlah caption:** hitung record SRT dengan timestamp dan teks, bukan semua baris angka. File di atas batas pemrosesan 10 MB dihitung lewat stream; kegagalan baca ditolak sebagai error biasa.
+
+Verifikasi: 62/62 test lulus pada suite SRT, panel, settings, caption-import, dan model-storage; `node test/self-check.js` lulus. Smoke panel terisolasi membuktikan reservasi output berbeda, pelepasan reservasi saat gagal, snapshot Save SRT kedua arah, dan pemulihan model rusak. Smoke dua proses membuktikan penghapusan model ditolak saat download aktif, file `.part` tetap ada, dan cancel melepas lock setelah cleanup. Smoke batch/PowerShell membuktikan checksum dan ekstraksi pada path berapostrof dan `&`. Smoke Edge dengan HTML/CSS/JS asli dan batas CEP/DirectAPI terisolasi membuktikan Enter/Space menjalankan download tanpa mengubah model terpilih, navigasi panah tetap bekerja, dan tidak ada page exception.
+
+Recovery: tutup semua panel/Premiere dan hentikan Whisper sebelum menghapus `models.lock` atau sidecar `.srt.lock` yang tertinggal setelah crash. Tidak ada penghapusan lock berdasarkan umur/PID. Export/import Premiere nyata, transkripsi audio penuh, dan ketahanan caption setelah sumber dihapus lalu project dibuka ulang belum diuji.
+
+
 ## Perbaikan audit lanjutan (2026-10-27)
 
 - **Preservasi dialog:** hapus heuristik kemiripan/echo yang bisa membuang negasi atau pengulangan ucapan asli. Deduplikasi hanya untuk teks dan rentang waktu yang sama, sebelum formatting.

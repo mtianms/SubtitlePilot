@@ -177,3 +177,34 @@ test("removeDuplicateCaptions removes only identical timed records and renumbers
     "2\n00:00:00,000 --> 00:00:03,000\nRepeated\ncaption",
   ].join("\n\n"));
 });
+
+test("countSrtCaptions counts timed records instead of numeric dialogue with either newline style", () => {
+  const input = [
+    "1\n00:00:00,000 --> 00:00:01,000\n123\n456",
+    "2\n00:00:01,000 --> 00:00:02,000\n789",
+    "3\nnot a timestamp --> still invalid\n999",
+    "4\n00:00:03,000 --> 00:00:02,000\nBackwards",
+    "5\n00:00:04,000 --> 00:00:05,000",
+  ].join("\n\n");
+  assert.equal(srt.countSrtCaptions(input), 2);
+  assert.equal(srt.countSrtCaptions(input.replace(/\n/g, "\r\n")), 2);
+  assert.equal(srt.countSrtCaptions(""), 0);
+  assert.equal(srt.countSrtCaptions("123\n456\n789"), 0);
+});
+
+test("countSrtFile agrees with the parser for numeric, invalid and empty records", async (t) => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "subtitlepilot-srt-count-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "captions.srt");
+  for (const content of [
+    "",
+    "1\r\n00:00:00,000 --> 00:00:01,000\r\n123\r\n456\r\n\r\n2\r\n00:00:01,000 --> 00:00:02,000\r\n789",
+    "1\ninvalid --> timestamp\n123\n\n2\n00:00:03,000 --> 00:00:02,000\n456",
+  ]) {
+    fs.writeFileSync(file, content);
+    assert.equal(await srt.countSrtFile(file), srt.countSrtCaptions(content));
+  }
+  await assert.rejects(srt.countSrtFile(path.join(dir, "missing.srt")), { code: "ENOENT" });
+});

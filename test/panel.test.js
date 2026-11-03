@@ -11,14 +11,17 @@ const source = fs.readFileSync(path.join(__dirname, "../plugin/client/js/main.js
 
 function deferred() {
   let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function element() {
   const classes = new Set();
+  const listeners = new Map();
   return {
     disabled: false,
+    dataset: {},
     style: {},
     children: [],
     textContent: "",
@@ -34,6 +37,15 @@ function element() {
     querySelector: () => null,
     querySelectorAll: () => [],
     setAttribute() {},
+    addEventListener(type, handler) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(handler);
+    },
+    dispatchEvent(event) {
+      event.target ||= this;
+      for (const handler of listeners.get(event.type) || []) handler(event);
+    },
+    focus() { this.focused = true; },
     appendChild(child) { this.children.push(child); },
   };
 }
@@ -77,6 +89,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
         return nodes.get(id);
       },
       createElement: element,
+      createDocumentFragment: element,
       createTextNode: (text) => ({ textContent: text }),
     },
     setTimeout(fn, delay) {
@@ -91,6 +104,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   const exposed = `globalThis.panel = {
     state, elements, startTranscription, cancelTranscription, handleExportResult,
     exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
+    initDropdownKeyboard,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
     setConfirmation(fn) { showConfirmDialog = fn; }
@@ -368,3 +382,182 @@ for (const scenario of [
     assert.equal(fs.existsSync(srtPath), scenario.keep);
   });
 }
+
+function transcriptionPanel(dir, apiOverrides = {}, evalScript) {
+  const panel = loadPanel(apiOverrides, evalScript);
+  panel.setSequenceReader(async () => ({ ...sequence, projectPath: path.join(dir, "demo.prproj") }));
+  panel.setExporter(async () => ({ success: true, audioPath: path.join(dir, "export.wav") }));
+  return panel;
+}
+
+test("independent panels reserve different SRT versions through import and preserve crash leftovers", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-reservation-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const outputDir = path.join(dir, "SubtitlePilot");
+  fs.mkdirSync(outputDir);
+  const existing = path.join(outputDir, "Main_1.srt");
+  const orphan = path.join(outputDir, "Main_2.srt.lock");
+  fs.writeFileSync(existing, "saved captions");
+  fs.writeFileSync(orphan, "crashed panel");
+  const firstJob = deferred();
+  const secondJob = deferred();
+  let firstPath;
+  let secondPath;
+  let finishImport;
+  const first = transcriptionPanel(dir, {
+    transcribe: (options) => { firstPath = options.outputPath; return firstJob.promise; },
+  }, (_script, callback) => { finishImport = callback; });
+  const second = transcriptionPanel(dir, {
+    transcribe: (options) => { secondPath = options.outputPath; return secondJob.promise; },
+  });
+  first.state.saveSrtEnabled = false;
+  const firstOperation = first.startTranscription();
+  const secondOperation = second.startTranscription();
+  await new Promise(setImmediate);
+  assert.equal(path.basename(firstPath), "Main_3.srt");
+  assert.equal(path.basename(secondPath), "Main_4.srt");
+  assert.equal(fs.existsSync(firstPath), false, "reservation must not create a fake SRT");
+  assert.equal(fs.existsSync(`${firstPath}.lock`), true);
+  assert.equal(fs.existsSync(`${secondPath}.lock`), true);
+  fs.writeFileSync(firstPath, "temporary captions");
+  firstJob.resolve({ srtPath: firstPath, subtitleCount: 1 });
+  await new Promise(setImmediate);
+  assert.equal(typeof finishImport, "function");
+  assert.equal(fs.existsSync(`${firstPath}.lock`), true, "claim stays held during host import");
+  finishImport(JSON.stringify({ success: true, mode: "track" }));
+  await firstOperation;
+  assert.equal(fs.existsSync(firstPath), false);
+  assert.equal(fs.existsSync(`${firstPath}.lock`), false);
+  secondJob.reject(new Error("Transcription failed"));
+  await secondOperation;
+  assert.equal(fs.existsSync(`${secondPath}.lock`), false);
+  assert.equal(fs.readFileSync(existing, "utf8"), "saved captions");
+  assert.equal(fs.readFileSync(orphan, "utf8"), "crashed panel");
+});
+
+for (const cancelled of [false, true]) {
+  test(`SRT reservation releases on ${cancelled ? "cancellation" : "failure"} without deleting output`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-reservation-release-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const job = deferred();
+    let outputPath;
+    const panel = transcriptionPanel(dir, {
+      transcribe: (options) => { outputPath = options.outputPath; return job.promise; },
+    });
+    const operation = panel.startTranscription();
+    await new Promise(setImmediate);
+    assert.equal(fs.existsSync(`${outputPath}.lock`), true);
+    fs.writeFileSync(outputPath, "real output must survive");
+    if (cancelled) panel.cancelTranscription();
+    job.reject(new Error(cancelled ? "Transcription cancelled" : "Whisper failed"));
+    await operation;
+    assert.equal(fs.existsSync(`${outputPath}.lock`), false);
+    assert.equal(fs.readFileSync(outputPath, "utf8"), "real output must survive");
+    assert.equal(panel.state.operationInProgress, false);
+    assert.equal(panel.state.currentJobId, null);
+    assert.equal(panel.elements.transcribeBtn.disabled, false);
+    const failures = panel.elements.logContainer.children.filter(
+      (entry) => entry.children[1].textContent === " Transcription failed",
+    );
+    assert.equal(failures.length, cancelled ? 0 : 1, "only the outer handler logs failure");
+  });
+}
+
+test("reservation release does not unlink a different owner's lock", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-reservation-owner-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const job = deferred();
+  let outputPath;
+  const panel = transcriptionPanel(dir, {
+    transcribe: (options) => { outputPath = options.outputPath; return job.promise; },
+  });
+  const operation = panel.startTranscription();
+  await new Promise(setImmediate);
+  fs.unlinkSync(`${outputPath}.lock`);
+  fs.writeFileSync(`${outputPath}.lock`, "another owner");
+  job.reject(new Error("Whisper failed"));
+  await operation;
+  assert.equal(fs.readFileSync(`${outputPath}.lock`, "utf8"), "another owner");
+});
+
+for (const save of [false, true]) {
+  test(`Save SRT=${save} stays authoritative when toggled during import`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-srt-toggle-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const srtPath = path.join(dir, "captions.srt");
+    fs.writeFileSync(srtPath, "captions");
+    let finishImport;
+    let keepInBin;
+    const panel = loadPanel({}, (script, callback) => {
+      vm.runInNewContext(script, { $: { _PPP_: {
+        importSrtToTimeline(_path, keep) { keepInBin = keep; },
+      } } });
+      finishImport = callback;
+    });
+    panel.state.saveSrtEnabled = save;
+    const importing = panel.handleTranscriptionComplete({ srtPath, subtitleCount: 1 }, {}, sequence);
+    assert.equal(keepInBin, save);
+    panel.state.saveSrtEnabled = !save;
+    finishImport(JSON.stringify({ success: true, mode: "track" }));
+    await importing;
+    assert.equal(fs.existsSync(srtPath), save);
+  });
+}
+
+test("a corrupt model failure disables transcription and restores the model download button", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-corrupt-model-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const panel = transcriptionPanel(dir, {
+    async transcribe() { throw new Error("Model base is not downloaded (invalid or corrupt model file)"); },
+    getDownloadedModels: () => [{ key: "base", sizeMB: 142 }],
+  });
+  const option = element();
+  option.dataset = { value: "base" };
+  option.querySelector = () => ({ textContent: "Base" });
+  panel.elements.modelOptions.querySelectorAll = () => [option];
+  panel.state.selectedModel = "base";
+  await panel.startTranscription();
+  assert.equal(panel.state.modelReady, false);
+  assert.equal(panel.elements.serverStatusText.textContent, "Model required");
+  assert.equal(panel.elements.transcribeBtn.disabled, true);
+  assert.equal(panel.state.currentJobId, null);
+  const download = option.children.find((child) => child.className === "option-btn download");
+  assert.ok(download, "selected corrupt model offers a fresh download");
+  assert.equal(download.type, "button");
+  assert.equal(typeof download.onclick, "function");
+});
+
+test("nested Download buttons retain native Enter/Space activation and option navigation", () => {
+  const panel = loadPanel();
+  const dropdown = element();
+  const selected = element();
+  const options = element();
+  const first = element();
+  const second = element();
+  const button = element();
+  button.closest = (selector) => selector === "button" ? button : null;
+  const icon = { closest: button.closest };
+  options.querySelectorAll = () => [first, second];
+  let selections = 0;
+  panel.initDropdownKeyboard(dropdown, selected, options, () => { selections++; });
+  for (const target of [button, icon]) {
+    for (const key of ["Enter", " "]) {
+      let prevented = false;
+      first.dispatchEvent({
+        type: "keydown", key, target,
+        preventDefault() { prevented = true; },
+      });
+      assert.equal(prevented, false, `${key} must pass through for the native button click`);
+      assert.equal(selections, 0);
+    }
+  }
+  let prevented = false;
+  first.dispatchEvent({
+    type: "keydown", key: "ArrowDown", target: button,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(second.focused, true);
+  first.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
+  assert.equal(selections, 1, "the option itself remains keyboard selectable");
+});

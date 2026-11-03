@@ -210,6 +210,43 @@ function parseSrtBlocks(srtContent) {
     .filter((item) => item.text);
 }
 
+function countSrtCaptions(srtContent) {
+  return parseSrtBlocks(srtContent).filter((block) =>
+    Number.isFinite(block.startTime) &&
+    Number.isFinite(block.endTime) &&
+    block.endTime >= block.startTime,
+  ).length;
+}
+
+async function countSrtFile(filePath) {
+  const input = require("fs").createReadStream(filePath, { encoding: "utf8" });
+  const lines = require("readline").createInterface({ input, crlfDelay: Infinity });
+  let timeLine = null;
+  let hasText = false;
+  let count = 0;
+  try {
+    return await new Promise((resolve, reject) => {
+      input.once("error", reject);
+      lines.once("error", reject);
+      lines.on("line", (line) => {
+        if (!line.trim()) {
+          timeLine = null;
+          hasText = false;
+        } else if (timeLine === null && line.includes("-->")) {
+          timeLine = line;
+        } else if (timeLine !== null && !hasText) {
+          count += countSrtCaptions(`${timeLine}\n${line}`);
+          hasText = true;
+        }
+      });
+      lines.once("close", () => resolve(count));
+    });
+  } finally {
+    lines.close();
+    input.destroy();
+  }
+}
+
 function trimSrtToMaxEndTime(srtContent, maxEndTime) {
   const blocks = parseSrtBlocks(srtContent);
   if (blocks.length === 0) return srtContent;
@@ -284,4 +321,6 @@ module.exports = {
   normalizeSrtTextLines,
   trimSrtToMaxEndTime,
   removeDuplicateCaptions,
+  countSrtCaptions,
+  countSrtFile,
 };

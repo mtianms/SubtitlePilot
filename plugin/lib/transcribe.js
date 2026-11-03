@@ -11,10 +11,13 @@ const path = require("path");
 const paths = require("./paths");
 const { getBestWhisperBinary } = require("./gpu-detect");
 const {
-  isModelDownloaded,
   cancelModelDownload,
   cancelAllDownloads,
 } = require("./downloader");
+const {
+  withModelStorageLock,
+  isModelDownloadedUnlocked,
+} = require("./model-storage");
 const logger = require("./logger");
 const {
   validateTranscribeOptions,
@@ -30,6 +33,8 @@ const {
   normalizeSrtTextLines,
   trimSrtToMaxEndTime,
   removeDuplicateCaptions,
+  countSrtCaptions,
+  countSrtFile,
 } = require("./srt");
 
 // Active transcription processes
@@ -75,9 +80,16 @@ async function prepareModel(
   shouldCancel = () => false,
   options = {},
 ) {
+  return withModelStorageLock(paths.MODELS_DIR, () =>
+    prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, options),
+  );
+}
+
+async function prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, options) {
   if (!MODEL_INFO[model]) {
     throw new Error(`Invalid model name: ${model}`);
   }
+  if (shouldCancel()) throw new Error("Transcription cancelled");
 
   const requireVerification = options.verifyChecksum !== false;
   const fingerprint = getModelFingerprint(model);
@@ -93,13 +105,13 @@ async function prepareModel(
     return { ...cached, cached: true };
   }
 
-  if (shouldCancel()) throw new Error("Transcription cancelled");
   if (onStatus) onStatus(`Checking model: ${model}`);
   if (onProgress) onProgress(5, "Checking model...");
 
-  const ready = await isModelDownloaded(model, paths.MODELS_DIR, {
+  const ready = await isModelDownloadedUnlocked(model, paths.MODELS_DIR, {
     verifyChecksum: requireVerification,
   });
+  if (shouldCancel()) throw new Error("Transcription cancelled");
   const currentFingerprint = getModelFingerprint(model);
   const result = {
     success: ready,
@@ -138,6 +150,12 @@ async function prepareModel(
  * @returns {Promise<object>} - Transcription result
  */
 async function transcribe(options, onProgress = null, onStatus = null) {
+  return withModelStorageLock(paths.MODELS_DIR, () =>
+    transcribeUnlocked(options, onProgress, onStatus),
+  );
+}
+
+async function transcribeUnlocked(options, onProgress, onStatus) {
   // Validate input options
   const validation = validateTranscribeOptions(options);
   if (!validation.valid) {
@@ -193,7 +211,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
     }
 
     // Step 1: Verify the model before Whisper starts; this is the integrity gate.
-    const modelResult = await prepareModel(
+    const modelResult = await prepareModelUnlocked(
       model,
       reportProgress,
       status,
@@ -315,26 +333,28 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       let smoothedTotalMs = estimatedMs;
       let progressInterval = null;
       let settled = false;
+      let processError = null;
 
-      const settleReject = (err, removeProcess = true) => {
+      const settleReject = (err) => {
         if (settled) return;
         settled = true;
-        if (progressInterval) clearInterval(progressInterval);
+        clearInterval(progressInterval);
         reject(err);
       };
 
       const settleResolve = (value) => {
         if (settled) return;
         settled = true;
-        if (progressInterval) clearInterval(progressInterval);
+        clearInterval(progressInterval);
         resolve(value);
       };
 
       const failFromCallback = (err) => {
+        processError = err;
         jobState.cancelled = true;
         logger.error(`Progress callback failed: ${err.message}`, err);
+        clearInterval(progressInterval);
         killProcess(proc);
-        settleReject(err, false);
       };
 
       const startTime = Date.now();
@@ -429,6 +449,11 @@ async function transcribe(options, onProgress = null, onStatus = null) {
           return;
         }
 
+        if (processError) {
+          settleReject(processError);
+          return;
+        }
+
         if (jobState.cancelled) {
           logger.info(`Transcription cancelled: ${jobId}`);
           settleReject(new Error("Transcription cancelled"));
@@ -458,7 +483,7 @@ async function transcribe(options, onProgress = null, onStatus = null) {
 
       proc.on("error", (err) => {
         logger.error(`Whisper process error: ${err.message}`, err);
-        settleReject(err);
+        processError = err;
       });
     });
 
@@ -482,11 +507,13 @@ async function transcribe(options, onProgress = null, onStatus = null) {
     const MAX_SRT_SIZE = 10 * 1024 * 1024; // 10MB limit for in-memory processing
 
     let srtContent = "";
+    let subtitleCount;
     if (srtStats.size > MAX_SRT_SIZE) {
       logger.warn(
         `SRT file too large (${(srtStats.size / 1024 / 1024).toFixed(2)} MB). Skipping post-processing to avoid memory issues.`,
       );
       srtContent = `[File too large to display: ${finalSrtPath}]`;
+      subtitleCount = await countSrtFile(finalSrtPath);
     } else {
       srtContent = fs.readFileSync(finalSrtPath, "utf8");
       const originalSrtContent = srtContent;
@@ -548,9 +575,9 @@ async function transcribe(options, onProgress = null, onStatus = null) {
       if (shouldWriteSrt && srtContent !== originalSrtContent) {
         writeFileAtomic(finalSrtPath, srtContent, "utf8");
       }
+      subtitleCount = countSrtCaptions(srtContent);
     }
 
-    const subtitleCount = (srtContent.match(/^\d+$/gm) || []).length;
     logger.info(`Transcription complete: ${subtitleCount} subtitles generated`);
 
     activeProcesses.delete(jobId);

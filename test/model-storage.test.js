@@ -1,0 +1,304 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const libDir = path.resolve(__dirname, "../plugin/lib");
+
+function runScenario(scenario) {
+  const appData = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-models-"));
+  try {
+    const result = spawnSync(process.execPath, ["-e", `
+      const assert = require("node:assert/strict");
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const crypto = require("node:crypto");
+      const https = require("node:https");
+      const childProcess = require("node:child_process");
+      const { EventEmitter } = require("node:events");
+      const { PassThrough } = require("node:stream");
+      const libDir = ${JSON.stringify(libDir)};
+      const paths = require(path.join(libDir, "paths"));
+      const logger = require(path.join(libDir, "logger"));
+      for (const method of ["error", "warn", "info", "debug"]) logger[method] = () => {};
+      paths.ensureDirectories();
+      const modelPath = paths.getModelPath("tiny");
+      const lockPath = paths.MODELS_DIR + ".lock";
+      const payload = Buffer.from("fixture whisper model");
+      const storage = require(path.join(libDir, "model-storage"));
+      storage.MODEL_SHA256.tiny = crypto.createHash("sha256").update(payload).digest("hex");
+      const utils = require(path.join(libDir, "utils"));
+      utils.MODEL_INFO.tiny.expectedSize = payload.length / (1024 * 1024);
+      utils.estimateAudioDuration = async () => 1;
+      const audioPath = path.join(paths.TEMP_DIR, "audio.wav");
+      const outputPath = path.join(paths.TEMP_DIR, "captions.srt");
+      fs.writeFileSync(modelPath, payload);
+      fs.writeFileSync(audioPath, "audio fixture");
+      paths.getRuntimeStatus = () => ({ complete: true, missingFiles: [] });
+      const gpu = require(path.join(libDir, "gpu-detect"));
+      gpu.getBestWhisperBinary = () => ({ type: "cpu", path: "fixture-whisper" });
+      let proc;
+      let onSpawn;
+      childProcess.exec = () => {};
+      childProcess.spawn = () => {
+        proc = new EventEmitter();
+        proc.stdout = new PassThrough();
+        proc.stderr = new PassThrough();
+        proc.pid = 12345;
+        proc.killed = false;
+        proc.kill = () => { proc.killed = true; return true; };
+        if (onSpawn) onSpawn();
+        return proc;
+      };
+      const api = require(path.join(libDir, "api"));
+      const transcribe = require(path.join(libDir, "transcribe"));
+      const downloader = require(path.join(libDir, "downloader"));
+      const options = { audioPath, outputPath, model: "tiny", maxWords: 0 };
+      const startTranscription = (onProgress) => {
+        const started = new Promise((resolve) => { onSpawn = resolve; });
+        const pending = api.transcribe(options, onProgress);
+        return { started, pending };
+      };
+      const contend = () => {
+        const contender = childProcess.spawnSync(process.execPath, ["-e", \`
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const api = require(path.join(\${JSON.stringify(libDir)}, "api"));
+          const paths = require(path.join(\${JSON.stringify(libDir)}, "paths"));
+          const downloader = require(path.join(\${JSON.stringify(libDir)}, "downloader"));
+          const transcribe = require(path.join(\${JSON.stringify(libDir)}, "transcribe"));
+          (async () => {
+            const before = fs.readFileSync(paths.getModelPath("tiny"));
+            const result = await api.deleteModel("tiny");
+            assert.equal(result.success, false);
+            assert.match(result.message, /Model storage is busy/);
+            assert.ok(result.message.includes(paths.MODELS_DIR + ".lock"));
+            const busy = { code: "MODEL_STORAGE_BUSY" };
+            await assert.rejects(api.cleanupModels(), busy);
+            await assert.rejects(api.prepareModel("tiny"), busy);
+            await assert.rejects(api.transcribe(\${JSON.stringify(options)}), busy);
+            await assert.rejects(downloader.downloadModel("tiny", paths.MODELS_DIR), busy);
+            await assert.rejects(downloader.isModelDownloaded("tiny", paths.MODELS_DIR), busy);
+            assert.deepEqual(transcribe.getActiveJobs(), []);
+            assert.deepEqual(fs.readFileSync(paths.getModelPath("tiny")), before);
+            assert.equal(fs.existsSync(paths.MODELS_DIR + ".lock"), true);
+          })().catch((error) => { console.error(error); process.exitCode = 1; });
+        \`], { env: process.env, encoding: "utf8", timeout: 10000 });
+        assert.ifError(contender.error);
+        assert.equal(contender.status, 0, contender.stderr || contender.stdout);
+      };
+      const holdDownload = () => {
+        let calls = 0;
+        let respond;
+        let request;
+        https.get = (url, options, callback) => {
+          calls++;
+          request = new EventEmitter();
+          request.destroy = () => { request.destroyed = true; };
+          respond = (statusCode = 200) => {
+            const response = new PassThrough();
+            response.statusCode = statusCode;
+            response.headers = { "content-length": String(payload.length) };
+            callback(response);
+            if (statusCode === 200) response.end(payload);
+          };
+          return request;
+        };
+        return {
+          get calls() { return calls; },
+          get request() { return request; },
+          respond: (status) => respond(status),
+        };
+      };
+      (async () => { await (${scenario.toString()})(); })()
+        .catch((error) => { console.error(error); process.exitCode = 1; });
+    `], {
+      env: { ...process.env, APPDATA: appData },
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  } finally {
+    fs.rmSync(appData, { recursive: true, force: true });
+  }
+}
+
+test("a real held download blocks every public model entrypoint across processes and stays single-flight", () => {
+  runScenario(async () => {
+    fs.unlinkSync(modelPath);
+    const network = holdDownload();
+    const pending = downloader.downloadModel("tiny", paths.MODELS_DIR);
+    const same = downloader.downloadModel("tiny", paths.MODELS_DIR);
+    assert.equal(network.calls, 1);
+    assert.equal(fs.existsSync(lockPath), true);
+    // The contender checks this existing file while the real download owns the lock.
+    fs.writeFileSync(modelPath, payload);
+    contend();
+    network.respond();
+    assert.equal(await pending, modelPath);
+    assert.equal(await same, modelPath);
+    assert.deepEqual(fs.readFileSync(modelPath), payload);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(downloader.hasActiveDownloads(), false);
+    assert.equal((await api.deleteModel("tiny")).success, true);
+    await api.cleanupModels();
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.deepEqual(fs.readdirSync(paths.MODELS_DIR), []);
+  });
+});
+
+test("download failure and cancellation release the lock only after file cleanup", () => {
+  runScenario(async () => {
+    fs.unlinkSync(modelPath);
+    const network = holdDownload();
+    const failed = downloader.downloadModel("tiny", paths.MODELS_DIR);
+    network.respond(503);
+    await assert.rejects(failed, /HTTP 503/);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.deepEqual(fs.readdirSync(paths.MODELS_DIR), []);
+
+    const cancelled = downloader.downloadModel("tiny", paths.MODELS_DIR);
+    assert.equal(downloader.cancelModelDownload("tiny"), true);
+    assert.equal(fs.existsSync(lockPath), true);
+    fs.writeFileSync(modelPath, payload);
+    contend();
+    await assert.rejects(cancelled, { code: "ABORT_ERR" });
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(downloader.hasActiveDownloads(), false);
+    assert.deepEqual(fs.readdirSync(paths.MODELS_DIR), ["ggml-tiny.bin"]);
+    assert.equal((await api.deleteModel("tiny")).success, true);
+  });
+});
+
+test("an existing lock is never removed by failed acquisition", () => {
+  runScenario(async () => {
+    fs.writeFileSync(lockPath, "another owner's lock");
+    contend();
+    assert.equal(fs.readFileSync(lockPath, "utf8"), "another owner's lock");
+    assert.deepEqual(transcribe.getActiveJobs(), []);
+  });
+});
+
+test("public prepare and checksum boundaries hold the lock through actual file reads", () => {
+  runScenario(async () => {
+    const createReadStream = fs.createReadStream;
+    let reads = 0;
+    fs.createReadStream = function (file, ...args) {
+      const stream = createReadStream.call(this, file, ...args);
+      if (file === modelPath) stream.once("data", () => { reads++; contend(); });
+      return stream;
+    };
+    try {
+      assert.equal((await api.prepareModel("tiny")).ready, true);
+      assert.equal(reads, 1);
+      assert.equal(fs.existsSync(lockPath), false);
+      assert.equal((await api.prepareModel("tiny")).cached, true);
+      assert.equal(fs.existsSync(lockPath), false);
+      fs.utimesSync(modelPath, new Date(1000), new Date(1000));
+      assert.equal(await downloader.isModelDownloaded("tiny", paths.MODELS_DIR), true);
+      assert.equal(reads, 2);
+      assert.equal(fs.existsSync(lockPath), false);
+    } finally {
+      fs.createReadStream = createReadStream;
+    }
+  });
+});
+
+test("prepare cancellation, callback failure and missing model release their owned lock", () => {
+  runScenario(async () => {
+    let cancelled = false;
+    const createReadStream = fs.createReadStream;
+    fs.createReadStream = function (file, ...args) {
+      const stream = createReadStream.call(this, file, ...args);
+      if (file === modelPath) stream.once("data", () => { cancelled = true; contend(); });
+      return stream;
+    };
+    try {
+      await assert.rejects(transcribe.prepareModel("tiny", null, null, () => cancelled), /cancelled/);
+    } finally {
+      fs.createReadStream = createReadStream;
+    }
+    assert.equal(fs.existsSync(lockPath), false);
+    await assert.rejects(api.prepareModel("tiny", () => { throw new Error("callback failed"); }), /callback failed/);
+    assert.equal(fs.existsSync(lockPath), false);
+    fs.unlinkSync(modelPath);
+    assert.equal((await api.prepareModel("tiny")).ready, false);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
+test("transcription validation and runtime failures leave no active job or lock", () => {
+  runScenario(async () => {
+    await assert.rejects(api.transcribe({ ...options, audioPath: "missing.wav" }), /Audio file not found/);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.deepEqual(transcribe.getActiveJobs(), []);
+    paths.getRuntimeStatus = () => ({ complete: false, missingFiles: ["whisper.dll"] });
+    await assert.rejects(api.transcribe(options), /Whisper runtime is incomplete/);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.deepEqual(transcribe.getActiveJobs(), []);
+  });
+});
+
+for (const outcome of ["cancel", "callback", "error"]) {
+  test(`transcription ${outcome} retains the lock until child close and then releases it`, () => {
+    runScenario((async () => {
+      const outcome = OUTCOME;
+      let interval;
+      const setInterval = global.setInterval;
+      global.setInterval = (callback) => { interval = callback; return null; };
+      const operation = startTranscription((percent) => {
+        if (outcome === "callback" && percent > 45 && percent < 100) throw new Error("progress failed");
+      });
+      await operation.started;
+      contend();
+      let settled = false;
+      operation.pending.then(() => { settled = true; }, () => { settled = true; });
+      if (outcome === "cancel") api.cancelTranscription();
+      else if (outcome === "error") proc.emit("error", new Error("child failed"));
+      else {
+        proc.stdout.emit("data", Buffer.from("50%"));
+        interval();
+      }
+      await Promise.resolve();
+      assert.equal(settled, false);
+      assert.equal(fs.existsSync(lockPath), true);
+      assert.equal(transcribe.getActiveJobs().length, 1);
+      contend();
+      proc.emit("close", 1);
+      await assert.rejects(operation.pending, /cancelled|progress failed|child failed/);
+      global.setInterval = setInterval;
+      assert.equal(fs.existsSync(lockPath), false);
+      assert.deepEqual(transcribe.getActiveJobs(), []);
+      assert.equal((await api.deleteModel("tiny")).success, true);
+    }).toString().replace("OUTCOME", JSON.stringify(outcome)));
+  });
+}
+
+test("successful transcription counts numeric captions, empty output and oversized output without sentinel counts", () => {
+  runScenario(async () => {
+    const records = "1\r\n00:00:00,000 --> 00:00:01,000\r\n123\r\n456\r\n\r\n2\r\n00:00:01,000 --> 00:00:02,000\r\n789";
+    for (const [content, count, large] of [
+      [records, 2, false],
+      ["", 0, false],
+      ["1\n00:00:00,000 --> 00:00:01,000\n" + "numeric dialogue 123\n".repeat(550000) + "\n2\n00:00:01,000 --> 00:00:02,000\n456", 2, true],
+    ]) {
+      const operation = startTranscription();
+      await operation.started;
+      fs.writeFileSync(outputPath, content);
+      proc.emit("close", 0);
+      const result = await operation.pending;
+      assert.equal(result.subtitleCount, count);
+      assert.equal(result.success, true);
+      assert.equal(result.srtContent.startsWith("[File too large to display:"), large);
+      assert.equal(fs.existsSync(lockPath), false);
+      assert.deepEqual(transcribe.getActiveJobs(), []);
+      if (large) assert.equal(fs.readFileSync(outputPath, "utf8"), content);
+    }
+  });
+});

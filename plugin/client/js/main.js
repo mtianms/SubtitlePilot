@@ -579,6 +579,12 @@
 
     optionsEl.querySelectorAll(".dropdown-option").forEach((option) => {
       option.addEventListener("keydown", (event) => {
+        if (
+          (event.key === "Enter" || event.key === " ") &&
+          event.target !== option &&
+          event.target.closest("button")
+        ) return;
+
         const options = getVisibleOptions();
         const index = options.indexOf(option);
         if (index < 0) return;
@@ -1858,38 +1864,41 @@
   ) {
     const path = require("path");
     const fs = require("fs");
+    const reservationToken = require("crypto").randomBytes(16).toString("hex");
+    let outputLockPath = null;
 
     try {
-    // Update UI - show Transcribing state
-    setButtonState("transcribing");
-    state.lastProgress = { percent: -1, message: "" };
+      // Update UI - show Transcribing state
+      setButtonState("transcribing");
+      state.lastProgress = { percent: -1, message: "" };
 
-    // Get project directory from project path
-    const normalizedPath = projectPath.replace(/\\/g, "/");
-    const lastSlash = normalizedPath.lastIndexOf("/");
-    if (lastSlash <= 0) {
-      throw new Error("Invalid Premiere project path. Please save the project first.");
-    }
-    const projectDir = normalizedPath.substring(0, lastSlash);
-    const outputDir = path.join(projectDir, "SubtitlePilot");
-
-    // Ensure output directory exists
-    if (!fs.existsSync(outputDir)) {
+      const normalizedPath = projectPath.replace(/\\/g, "/");
+      const lastSlash = normalizedPath.lastIndexOf("/");
+      if (lastSlash <= 0) {
+        throw new Error("Invalid Premiere project path. Please save the project first.");
+      }
+      const projectDir = normalizedPath.substring(0, lastSlash);
+      const outputDir = path.join(projectDir, "SubtitlePilot");
       fs.mkdirSync(outputDir, { recursive: true });
-    }
+      const outputBaseName = sanitizeFileName(sequenceName);
 
-    const outputBaseName = sanitizeFileName(sequenceName);
-
-    // Versioning: All files have _1, _2, _3, etc. suffix for consistency
-    let vCounter = 1;
-    let outputFileName = `${outputBaseName}_${vCounter}.srt`;
-    let outputPath = path.join(outputDir, outputFileName);
-
-    while (fs.existsSync(outputPath)) {
-      vCounter++;
-      outputFileName = `${outputBaseName}_${vCounter}.srt`;
-      outputPath = path.join(outputDir, outputFileName);
-    }
+      let outputPath;
+      for (let version = 1; ; version++) {
+        outputPath = path.join(outputDir, `${outputBaseName}_${version}.srt`);
+        if (fs.existsSync(outputPath)) continue;
+        const lockPath = `${outputPath}.lock`;
+        try {
+          fs.writeFileSync(lockPath, reservationToken, { flag: "wx" });
+        } catch (error) {
+          if (error.code === "EEXIST") continue;
+          throw error;
+        }
+        outputLockPath = lockPath;
+        // Recheck after claiming; never overwrite an output that appeared meanwhile.
+        if (!fs.existsSync(outputPath)) break;
+        releaseSrtReservation(outputLockPath, reservationToken);
+        outputLockPath = null;
+      }
 
       state.currentJobId = "active";
 
@@ -1915,13 +1924,6 @@
       );
 
       await handleTranscriptionComplete(result, exportMeta, sequenceContext);
-    } catch (error) {
-      // Don't log error if cancelled
-      const message = error && error.message ? error.message : String(error);
-      if (!message.toLowerCase().includes("cancelled")) {
-        log("Transcription failed", "error");
-        logVerbose(message);
-      }
     } finally {
       // Clean up temp audio file
       try {
@@ -1929,8 +1931,22 @@
       } catch (e) {
         logVerbose(`Could not delete temp audio: ${e.message}`);
       }
+      releaseSrtReservation(outputLockPath, reservationToken);
 
       resetTranscribeUI();
+    }
+  }
+
+  function releaseSrtReservation(lockPath, token) {
+    if (!lockPath) return;
+    try {
+      const fs = require("fs");
+      if (fs.readFileSync(lockPath, "utf8") === token) fs.unlinkSync(lockPath);
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        log("Could not release SRT reservation", "warning");
+        logVerbose(error.message);
+      }
     }
   }
 
@@ -1946,14 +1962,15 @@
     logVerbose(`SRT: ${result.srtPath}`);
 
     // Auto-import to timeline
+    const saveSrtEnabled = state.saveSrtEnabled;
     const importResult = await importSrtToTimeline(
       result.srtPath,
-      state.saveSrtEnabled,
+      saveSrtEnabled,
       exportMeta.timelineInPointSeconds,
       sequenceContext,
     );
 
-    if (!state.saveSrtEnabled) {
+    if (!saveSrtEnabled) {
       if (importResult && importResult.success && importResult.mode === "track") {
         cleanupTemporarySrt(result.srtPath);
       } else {

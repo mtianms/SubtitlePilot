@@ -88,7 +88,11 @@ Output SRT disimpan di folder project Premiere:
 ...
 ```
 
+Nama output dipesan dengan file pendamping `<SequenceName>_<N>.srt.lock` sampai transkripsi, import, dan cleanup selesai. Context panel lain melewati nama yang sudah dipakai atau dipesan, sehingga hasil tidak saling menimpa. Setelah crash, reservasi lama tetap dilewati; hapus hanya file `.srt.lock` yang tertinggal setelah semua panel ditutup dan proses Whisper berhenti, bukan file `.srt` hasil transkripsi.
+
 Jika `Save SRT` dimatikan, SRT diimpor ke bin sementara khusus. Setelah Premiere mengonfirmasi caption berhasil masuk timeline, plugin menghapus bin sementara beserta item SRT, lalu menghapus file SRT di disk. Jika impor gagal, timeout, atau hanya masuk bin, file tetap disimpan. Kegagalan penghapusan bin ditampilkan sebagai peringatan.
+
+Nilai `Save SRT` diambil sekali saat import dimulai. Mengubah toggle selama import tidak mengubah keputusan penyimpanan untuk import yang sedang berjalan.
 
 Hanya satu operasi Transcribe berjalan dalam satu panel. Setelah menekan Cancel saat persiapan, tunggu operasi lama selesai sebelum memulai ulang. Saat export, Cancel tetap tersedia tetapi menunggu respons Premiere agar WAV tidak dihapus ketika masih ditulis. Setelah Premiere mengonfirmasi export selesai, WAV yang lolos validasi langsung dipakai tanpa penantian stabilitas tambahan. Jika file belum valid atau respons bridge tidak jelas, polling tetap dibatasi 5 detik dan dapat dibatalkan.
 
@@ -124,6 +128,10 @@ Data user disimpan di folder aplikasi berikut:
 Settings dibaca ulang dari disk sebelum disimpan. Penulisan memakai `settings.json.lock` agar dua context tidak saling menimpa perubahan. Jika lock sedang dipakai, penyimpanan ditolak dan panel menampilkan error; ubah kembali pengaturan setelah penulisan lain selesai.
 
 Jika aplikasi crash dan lock tertinggal, tutup semua panel SubtitlePilot/Premiere terlebih dahulu, lalu hapus `%APPDATA%\SubtitlePilot\settings.json.lock` sebelum membuka ulang panel. Jangan menghapus lock ketika ada panel yang masih menyimpan settings.
+
+Operasi model memakai `%APPDATA%\SubtitlePilot\models.lock` yang berada di luar folder `models`. Verifikasi model, download, transkripsi, dan penghapusan model memegang lock yang sama antar-context. Operasi lain ditolak dengan pesan `Model storage is busy`; coba lagi setelah pemilik lock selesai. Saat cancel, lock dipertahankan sampai file download ditutup atau proses Whisper benar-benar selesai.
+
+Lock model tidak dihapus otomatis setelah crash. Tutup semua panel SubtitlePilot/Premiere dan pastikan proses Whisper berhenti sebelum menghapus `models.lock` yang tertinggal. Jangan menghapus lock milik operasi yang masih berjalan.
 
 ### Model Whisper
 
@@ -226,11 +234,11 @@ Jika seluruh impor Premiere ikut berhenti setelah transkripsi, jangan jalankan T
 Jalankan regresi dan self-check tanpa dependency tambahan:
 
 ```bat
-node --test test/srt.test.js test/panel.test.js test/settings.test.js test/caption-import.test.js
+node --test test/srt.test.js test/panel.test.js test/settings.test.js test/caption-import.test.js test/model-storage.test.js
 node test\self-check.js
 ```
 
-Regresi mencakup preservasi dialog dan format SRT, lifecycle Cancel/export, proteksi hapus model, serta penyimpanan settings antar-context. Self-check memvalidasi settings, atomic write, pembacaan context JSX, dan kelengkapan runtime. Pengujian panel memakai batas host terisolasi; export/import nyata tetap perlu dicek di Premiere.
+Regresi mencakup preservasi dialog dan format SRT, hitungan caption numerik dan file besar, lifecycle Cancel/export, reservasi output, perubahan Save SRT saat import, pemulihan model rusak, keyboard download, lock model antar-proses, serta penyimpanan settings antar-context. Self-check memvalidasi settings, atomic write, pembacaan context JSX, dan kelengkapan runtime. Pengujian panel memakai batas host terisolasi; export/import nyata tetap perlu dicek di Premiere.
 
 ## Catatan Teknis
 
