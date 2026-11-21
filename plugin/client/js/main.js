@@ -154,6 +154,7 @@
       removePunctuation: true,
       trimWhitespace: true,
       capitalizeSentences: false,
+      removeCapitalization: false,
     },
     gpuAvailable: false,
     cudaAvailable: false,
@@ -205,6 +206,9 @@
     ),
     formatterCapitalizeToggle: document.getElementById(
       "formatter-capitalize-toggle",
+    ),
+    formatterRemoveCapitalizationToggle: document.getElementById(
+      "formatter-remove-capitalization-toggle",
     ),
 
     // Confirm Dialog
@@ -422,7 +426,10 @@
     return {
       removePunctuation,
       trimWhitespace: true,
-      capitalizeSentences: options.capitalizeSentences === true,
+      capitalizeSentences:
+        options.removeCapitalization !== true &&
+        options.capitalizeSentences === true,
+      removeCapitalization: options.removeCapitalization === true,
     };
   }
 
@@ -436,6 +443,8 @@
     return sanitizeFormatterOptions({
       removePunctuation: elements.formatterRemovePunctuationToggle?.checked,
       capitalizeSentences: elements.formatterCapitalizeToggle?.checked,
+      removeCapitalization:
+        elements.formatterRemoveCapitalizationToggle?.checked,
     });
   }
 
@@ -450,6 +459,10 @@
     if (elements.formatterCapitalizeToggle) {
       elements.formatterCapitalizeToggle.checked =
         safeOptions.capitalizeSentences;
+    }
+    if (elements.formatterRemoveCapitalizationToggle) {
+      elements.formatterRemoveCapitalizationToggle.checked =
+        safeOptions.removeCapitalization;
     }
   }
 
@@ -2919,9 +2932,18 @@
     [
       elements.formatterRemovePunctuationToggle,
       elements.formatterCapitalizeToggle,
+      elements.formatterRemoveCapitalizationToggle,
     ].forEach((control) => {
       if (!control) return;
       control.addEventListener("change", () => {
+        if (control === elements.formatterCapitalizeToggle && control.checked) {
+          elements.formatterRemoveCapitalizationToggle.checked = false;
+        } else if (
+          control === elements.formatterRemoveCapitalizationToggle &&
+          control.checked
+        ) {
+          elements.formatterCapitalizeToggle.checked = false;
+        }
         state.formatterOptions = getFormatterOptionsFromUI();
         applyFormatterOptionsToUI(state.formatterOptions);
         saveSetting("formatterOptions", state.formatterOptions);

@@ -129,11 +129,14 @@ function normalizeFormatterOptions(options = {}) {
     options.removePunctuation !== undefined
       ? options.removePunctuation !== false
       : options.removePeriods !== false;
+  const removeCapitalization = options.removeCapitalization === true;
 
   return {
     removePunctuation,
     trimWhitespace: true,
-    capitalizeSentences: options.capitalizeSentences === true,
+    capitalizeSentences:
+      !removeCapitalization && options.capitalizeSentences === true,
+    removeCapitalization,
   };
 }
 

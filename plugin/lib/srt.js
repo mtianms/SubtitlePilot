@@ -45,9 +45,31 @@ function capitalizeFirstLetter(text) {
     return space + char.toUpperCase();
   });
 }
+// shortcut: sentence-initial names are ambiguous, use local NER when that distinction is required.
+function removeSentenceCapitalization(text, startsSentence = true) {
+  return String(text || "").replace(
+    /(^|[.!?。！？…]\s*)(\p{Lu})/gu,
+    (match, boundary, letter, offset) =>
+      !startsSentence && offset === 0
+        ? match
+        : `${boundary}${letter.toLowerCase()}`,
+  );
+}
 
-function cleanSubtitleText(text, formatter = normalizeFormatterOptions()) {
+function endsSentence(text) {
+  return /[.!?。！？…]["'”’»)\]]*\s*$/u.test(text);
+}
+
+function cleanSubtitleText(
+  text,
+  formatter = normalizeFormatterOptions(),
+  startsSentence = true,
+) {
   let cleaned = String(text || "").trim().replace(/\s+/g, " ");
+
+  if (formatter.removeCapitalization) {
+    cleaned = removeSentenceCapitalization(cleaned, startsSentence);
+  }
 
   if (formatter.removePunctuation) {
     cleaned = cleaned.replace(/\p{Pd}+/gu, " ").replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
@@ -76,6 +98,7 @@ function processSrtCaptions(
   const blocks = content.trim().split(/\n\s*\n/);
   let newBlocks = [];
   let counter = 1;
+  let startsSentence = true;
 
   for (const block of blocks) {
     const lines = block.split("\n");
@@ -88,11 +111,20 @@ function processSrtCaptions(
 
     const timeLine = lines[timeLineIndex];
     // Extract Text (all lines after time)
-    const text = lines
+    const rawText = lines
       .slice(timeLineIndex + 1)
       .join(" ")
       .replace(/\s+/g, " ")
       .trim();
+    const text = formatter.removeCapitalization
+      ? removeSentenceCapitalization(rawText, startsSentence)
+      : rawText;
+    if (formatter.removeCapitalization && rawText) {
+      startsSentence = endsSentence(rawText);
+    }
+    const cleanFormatter = formatter.removeCapitalization
+      ? { ...formatter, removeCapitalization: false }
+      : formatter;
 
     if (!text) continue;
 
@@ -112,7 +144,7 @@ function processSrtCaptions(
 
     if (words.length <= maxWords) {
       newBlocks.push(
-        `${counter++}\n${timeLine}\n${cleanSubtitleText(text, formatter)}`,
+        `${counter++}\n${timeLine}\n${cleanSubtitleText(text, cleanFormatter)}`,
       );
     } else {
       // Needs splitting
@@ -136,7 +168,7 @@ function processSrtCaptions(
 
         const chunkText = cleanSubtitleText(
           words.slice(sliceStart, sliceEnd).join(" "),
-          formatter,
+          cleanFormatter,
         );
         const timeStr = `${formatTime(chunkStart)} --> ${formatTime(chunkEnd)}`;
 
@@ -160,6 +192,7 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
 
   if (blocks.length === 0) return srtContent;
 
+  let startsSentence = true;
   return blocks
     .map((block) => {
       const lines = block.split("\n");
@@ -167,7 +200,11 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
       if (timeLineIndex === -1) return block;
 
       for (let i = timeLineIndex + 1; i < lines.length; i++) {
-        lines[i] = cleanSubtitleText(lines[i], formatter);
+        const textLine = lines[i];
+        lines[i] = cleanSubtitleText(textLine, formatter, startsSentence);
+        if (formatter.removeCapitalization && textLine.trim()) {
+          startsSentence = endsSentence(textLine);
+        }
       }
 
       return lines.join("\n");

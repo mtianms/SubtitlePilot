@@ -59,6 +59,7 @@ SubtitlePilot mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP
   - hapus tanda baca (tanda hubung dan tanda pisah antar-kata diganti spasi),
   - trim spasi,
   - kapitalisasi awal kalimat.
+  - hapus kapitalisasi huruf pertama tiap kalimat tanpa mengubah kapitalisasi kata lain.
 - Simpan file SRT opsional.
 - Auto-import SRT ke timeline Premiere Pro bila API caption tersedia.
 - Manajemen model: lihat ukuran model, hapus model tertentu, hapus semua model.

@@ -77,6 +77,44 @@ test("normalizeSrtTextLines preserves punctuation when disabled", () => {
     "7\n00:00:00,000 --> 00:00:02,000\nHello, world! state-of-the-art kata\u2013sambung.",
   );
 });
+test("remove capitalization lowercases only sentence starts", () => {
+  const input = "1\n00:00:00,000 --> 00:00:04,000\nHello, John from New York. Welcome back, John!";
+  const formatter = normalizeFormatterOptions({
+    removePunctuation: false,
+    removeCapitalization: true,
+  });
+  assert.equal(
+    srt.normalizeSrtTextLines(input, formatter),
+    "1\n00:00:00,000 --> 00:00:04,000\nhello, John from New York. welcome back, John!",
+  );
+
+  const split = srt.processSrtCaptions(
+    "1\n00:00:00,000 --> 00:00:06,000\nHello there. I met New York",
+    2,
+    normalizeFormatterOptions({ removeCapitalization: true }),
+  );
+  assert.equal(split, [
+    "1\n00:00:00,000 --> 00:00:02,000\nhello there",
+    "2\n00:00:02,000 --> 00:00:04,000\ni met",
+    "3\n00:00:04,000 --> 00:00:06,000\nNew York",
+  ].join("\n\n"));
+  const continuedSentences = [
+    "1\n00:00:00,000 --> 00:00:01,000\nWe met",
+    "2\n00:00:01,000 --> 00:00:02,000\nNew York yesterday.",
+    "3\n00:00:02,000 --> 00:00:03,000\nThen I left.",
+  ].join("\n\n");
+  assert.equal(
+    srt.normalizeSrtTextLines(
+      continuedSentences,
+      normalizeFormatterOptions({ removeCapitalization: true }),
+    ),
+    [
+      "1\n00:00:00,000 --> 00:00:01,000\nwe met",
+      "2\n00:00:01,000 --> 00:00:02,000\nNew York yesterday",
+      "3\n00:00:02,000 --> 00:00:03,000\nthen I left",
+    ].join("\n\n"),
+  );
+});
 
 test("processSrtCaptions applies punctuation and capitalization options to split text", () => {
   const input = "1\n00:00:00,000 --> 00:00:04,000\nhello, world! goodbye, world!";
