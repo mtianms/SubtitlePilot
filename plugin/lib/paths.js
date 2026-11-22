@@ -24,7 +24,6 @@ let BIN_DIR = ""; // Set by init() or fallback
 let ASSETS_DIR = ""; // Set by init() or fallback
 let directoriesEnsured = false;
 let whisperBinaryCache = null;
-let cudaAvailableCache = null;
 
 const IS_WINDOWS = process.platform === "win32";
 const WHISPER_BINARY_NAMES = IS_WINDOWS
@@ -61,9 +60,9 @@ function getAppDataDir() {
 
 const APPDATA_DIR = getAppDataDir();
 const SUBTITLEPILOT_DATA_DIR = path.join(APPDATA_DIR, "SubtitlePilot");
-const MODELS_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "models");
+const DEFAULT_MODELS_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "models");
+let MODELS_DIR = DEFAULT_MODELS_DIR; // User-configurable via setModelsDir()
 const TEMP_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "temp");
-const ITEMS_DIR = path.join(SUBTITLEPILOT_DATA_DIR, "items");
 const SETTINGS_PATH = path.join(SUBTITLEPILOT_DATA_DIR, "settings.json");
 
 // ============================================================================
@@ -82,7 +81,6 @@ function init(rootPath) {
   }
 
   whisperBinaryCache = null;
-  cudaAvailableCache = null;
   directoriesEnsured = false;
 }
 
@@ -111,7 +109,7 @@ init(null);
 function ensureDirectories() {
   if (directoriesEnsured) return;
 
-  const dirs = [SUBTITLEPILOT_DATA_DIR, MODELS_DIR, TEMP_DIR, ITEMS_DIR];
+  const dirs = [SUBTITLEPILOT_DATA_DIR, MODELS_DIR, TEMP_DIR];
   dirs.forEach((dir) => {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -157,10 +155,6 @@ function getRuntimeStatus() {
   };
 }
 
-function hasWhisper() {
-  return getRuntimeStatus().complete;
-}
-
 function hasCudaRuntime(binDir = BIN_DIR) {
   if (!IS_WINDOWS) {
     return fs.existsSync(path.join(binDir, "libggml-cuda.so")) ||
@@ -184,9 +178,7 @@ function hasCudaRuntime(binDir = BIN_DIR) {
 }
 
 function hasCuda() {
-  const current = hasCudaRuntime();
-  if (cudaAvailableCache !== current) cudaAvailableCache = current;
-  return cudaAvailableCache;
+  return hasCudaRuntime();
 }
 
 // ============================================================================
@@ -195,6 +187,15 @@ function hasCuda() {
 
 function getModelPath(modelName) {
   return path.join(MODELS_DIR, `ggml-${modelName}.bin`);
+}
+
+/** Switch the models folder; empty value restores the default. Returns true if it changed. */
+function setModelsDir(dir) {
+  const next = dir ? path.resolve(dir) : DEFAULT_MODELS_DIR;
+  if (next === MODELS_DIR) return false;
+  MODELS_DIR = next;
+  directoriesEnsured = false;
+  return true;
 }
 
 // ============================================================================
@@ -208,10 +209,9 @@ function getPathsInfo() {
     dataDir: SUBTITLEPILOT_DATA_DIR,
     binDir: BIN_DIR,
     modelsDir: MODELS_DIR,
+    defaultModelsDir: DEFAULT_MODELS_DIR,
     tempDir: TEMP_DIR,
-    itemsDir: ITEMS_DIR,
     assetsDir: ASSETS_DIR,
-    templatesDir: path.join(ASSETS_DIR, "templates"), // Default bundled templates
     whisperPath: runtime.whisperPath,
     whisperBinaryFound: Boolean(runtime.whisperPath),
     whisperInstalled: runtime.complete,
@@ -236,13 +236,15 @@ module.exports = {
   get ASSETS_DIR() {
     return ASSETS_DIR;
   },
+  get MODELS_DIR() {
+    return MODELS_DIR;
+  },
 
   // Static paths
   APPDATA_DIR,
   SUBTITLEPILOT_DATA_DIR,
-  MODELS_DIR,
+  DEFAULT_MODELS_DIR,
   TEMP_DIR,
-  ITEMS_DIR,
   SETTINGS_PATH,
 
   // Functions
@@ -250,9 +252,9 @@ module.exports = {
   ensureDirectories,
   findWhisperBinary,
   getRuntimeStatus,
-  hasWhisper,
   hasCudaRuntime,
   hasCuda,
   getModelPath,
+  setModelsDir,
   getPathsInfo,
 };

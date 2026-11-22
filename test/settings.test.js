@@ -214,3 +214,16 @@ test("diagnostics never rewrites settings even when another context saves during
     assert.equal(fs.existsSync(settingsPath), false);
   });
 });
+
+test("a saved models folder is applied on startup; invalid values fall back to the default", () => {
+  runScenario(() => {
+    const custom = require("node:path").join(paths.SUBTITLEPILOT_DATA_DIR, "custom-models");
+    seed({ modelsDir: custom });
+    newApi().initPaths();
+    assert.equal(paths.MODELS_DIR, custom);
+    assert.equal(fs.existsSync(custom), true);
+    seed({ modelsDir: "relative/models" });
+    newApi().getSettings();
+    assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+  });
+});

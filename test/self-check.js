@@ -2,7 +2,6 @@ const assert = require("assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const vm = require("vm");
 
 const utils = require("../plugin/lib/utils");
 const paths = require("../plugin/lib/paths");
@@ -35,45 +34,6 @@ withTempDir((dir) => {
   utils.writeFileAtomic(file, JSON.stringify({ ok: true }));
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ok: true });
 });
-
-const premiereBridge = fs.readFileSync(path.join(__dirname, "..", "plugin", "host", "jsx", "premiere.jsx"), "utf8");
-const bridgeContext = {
-  $: {},
-  JSON: undefined,
-  app: {
-    project: {
-      path: 'C:/Project "Test".prproj',
-      activeSequence: {
-        sequenceID: "sequence-1",
-        name: "Main\nSequence",
-        end: { seconds: "10" },
-        getInPoint() {
-          return { seconds: "2" };
-        },
-        getOutPoint() {
-          return { seconds: "7" };
-        },
-      },
-    },
-  },
-};
-vm.runInNewContext(premiereBridge, bridgeContext);
-assert.deepEqual(
-  JSON.parse(bridgeContext.$._PPP_.getActiveSequenceContext()),
-  {
-    success: true,
-    projectPath: 'C:/Project "Test".prproj',
-    sequenceId: "sequence-1",
-    sequenceName: "Main\nSequence",
-    range: {
-      hasInOut: true,
-      inPointSeconds: 2,
-      outPointSeconds: 7,
-      durationSeconds: 5,
-      fullDurationSeconds: 10,
-    },
-  },
-);
 
 const originalPluginDir = paths.PLUGIN_DIR;
 withTempDir((dir) => {

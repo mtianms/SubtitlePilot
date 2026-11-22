@@ -246,6 +246,7 @@ function validateSettings(settings) {
     useInOutRange: { type: "boolean" },
     maxWords: { type: "number", integer: true, min: 0, max: 50 },
     formatterOptions: { type: "object" },
+    modelsDir: { type: "string", absolutePath: true }, // "" = default folder
   };
 
   for (const [key, value] of Object.entries(settings)) {
@@ -269,6 +270,11 @@ function validateSettings(settings) {
     // Allowed values check
     if (schema.allowed && !schema.allowed.includes(value)) {
       errors.push(`${key} must be one of: ${schema.allowed.join(", ")}`);
+      continue;
+    }
+
+    if (schema.absolutePath && value !== "" && !path.isAbsolute(value)) {
+      errors.push(`${key} must be an absolute path`);
       continue;
     }
 

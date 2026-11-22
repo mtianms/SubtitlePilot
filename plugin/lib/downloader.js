@@ -348,8 +348,12 @@ async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
   }
 
   logger.info(`Downloading model: ${modelName}`);
+  // Lock held: any existing .part for this model is a leftover from a crashed download.
+  const partPrefix = `ggml-${modelName}.bin.`;
+  for (const file of fs.readdirSync(modelsDir)) {
+    if (file.startsWith(partPrefix) && file.endsWith(".part")) safeUnlink(path.join(modelsDir, file));
+  }
   const tempModelPath = `${modelPath}.${process.pid}.${Date.now()}.part`;
-  safeUnlink(tempModelPath);
 
   try {
     await downloadFile(
@@ -363,7 +367,8 @@ async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
       throw new Error("Downloaded model file is incomplete. Please retry.");
     }
 
-    replaceFileWithRollback(tempModelPath, modelPath);
+    // Final path was validated (early return) or unlinked above, under the lock.
+    fs.renameSync(tempModelPath, modelPath);
     return modelPath;
   } catch (e) {
     safeUnlink(tempModelPath);
@@ -371,31 +376,6 @@ async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
   }
 }
 
-
-function replaceFileWithRollback(tempPath, finalPath) {
-  const backupPath = `${finalPath}.old`;
-  safeUnlink(backupPath);
-
-  let backedUp = false;
-  try {
-    if (fs.existsSync(finalPath)) {
-      fs.renameSync(finalPath, backupPath);
-      backedUp = true;
-    }
-    fs.renameSync(tempPath, finalPath);
-    safeUnlink(backupPath);
-  } catch (e) {
-    safeUnlink(finalPath);
-    if (backedUp && fs.existsSync(backupPath)) {
-      try {
-        fs.renameSync(backupPath, finalPath);
-      } catch (restoreErr) {
-        logger.error(`Failed to restore previous model: ${restoreErr.message}`, restoreErr);
-      }
-    }
-    throw e;
-  }
-}
 
 /**
  * Check if model is downloaded

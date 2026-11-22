@@ -27,7 +27,7 @@ function runScenario(scenario) {
       for (const method of ["error", "warn", "info", "debug"]) logger[method] = () => {};
       paths.ensureDirectories();
       const modelPath = paths.getModelPath("tiny");
-      const lockPath = paths.MODELS_DIR + ".lock";
+      const lockPath = path.join(paths.MODELS_DIR, ".subtitlepilot.lock");
       const payload = Buffer.from("fixture whisper model");
       const storage = require(path.join(libDir, "model-storage"));
       storage.MODEL_SHA256.tiny = crypto.createHash("sha256").update(payload).digest("hex");
@@ -77,7 +77,7 @@ function runScenario(scenario) {
             const result = await api.deleteModel("tiny");
             assert.equal(result.success, false);
             assert.match(result.message, /Model storage is busy/);
-            assert.ok(result.message.includes(paths.MODELS_DIR + ".lock"));
+            assert.ok(result.message.includes(path.join(paths.MODELS_DIR, ".subtitlepilot.lock")));
             const busy = { code: "MODEL_STORAGE_BUSY" };
             await assert.rejects(api.cleanupModels(), busy);
             await assert.rejects(api.prepareModel("tiny"), busy);
@@ -86,7 +86,7 @@ function runScenario(scenario) {
             await assert.rejects(downloader.isModelDownloaded("tiny", paths.MODELS_DIR), busy);
             assert.deepEqual(transcribe.getActiveJobs(), []);
             assert.deepEqual(fs.readFileSync(paths.getModelPath("tiny")), before);
-            assert.equal(fs.existsSync(paths.MODELS_DIR + ".lock"), true);
+            assert.equal(fs.existsSync(path.join(paths.MODELS_DIR, ".subtitlepilot.lock")), true);
           })().catch((error) => { console.error(error); process.exitCode = 1; });
         \`], { env: process.env, encoding: "utf8", timeout: 10000 });
         assert.ifError(contender.error);
@@ -185,6 +185,15 @@ test("an existing lock is never removed by failed acquisition", () => {
   });
 });
 
+test("a lock left by a dead process is recovered", () => {
+  runScenario(async () => {
+    const dead = childProcess.spawnSync(process.execPath, ["-e", "0"]);
+    fs.writeFileSync(lockPath, String(dead.pid));
+    assert.equal((await api.deleteModel("tiny")).success, true);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
 test("public prepare and checksum boundaries hold the lock through actual file reads", () => {
   runScenario(async () => {
     const createReadStream = fs.createReadStream;
@@ -262,7 +271,7 @@ for (const outcome of ["cancel", "callback", "error"]) {
       if (outcome === "cancel") api.cancelTranscription();
       else if (outcome === "error") proc.emit("error", new Error("child failed"));
       else {
-        proc.stdout.emit("data", Buffer.from("50%"));
+        proc.stdout.emit("data", Buffer.from("whisper_print_progress_callback: progress = 50%"));
         interval();
       }
       await Promise.resolve();
@@ -300,5 +309,75 @@ test("successful transcription counts numeric captions, empty output and oversiz
       assert.deepEqual(transcribe.getActiveJobs(), []);
       if (large) assert.equal(fs.readFileSync(outputPath, "utf8"), content);
     }
+  });
+});
+
+test("only whisper progress lines move transcription progress", () => {
+  runScenario(async () => {
+    let interval;
+    const setInterval = global.setInterval;
+    global.setInterval = (callback) => { interval = callback; return null; };
+    const seen = [];
+    const operation = startTranscription((percent, message, meta) => {
+      if (meta && meta.phase === "transcribing") seen.push(meta.progress);
+    });
+    await operation.started;
+    proc.stderr.emit("data", Buffer.from("loading C:\\100% real\\audio.wav\n"));
+    interval();
+    assert.ok(!seen.includes(100), String(seen));
+    proc.stderr.emit("data", Buffer.from("whisper_print_progress_callback: progress = 30%\n"));
+    interval();
+    assert.ok(seen[seen.length - 1] >= 30, String(seen));
+    fs.writeFileSync(outputPath, "");
+    proc.emit("close", 0);
+    await operation.pending;
+    global.setInterval = setInterval;
+  });
+});
+
+test("changing the models folder deletes old models, persists, and never deletes unrelated files", () => {
+  runScenario(async () => {
+    const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "My Models");
+    fs.mkdirSync(custom);
+    fs.writeFileSync(path.join(custom, "keep.txt"), "user file");
+    fs.writeFileSync(path.join(custom, "ggml-other.bin"), "user model");
+    fs.writeFileSync(path.join(custom, "ggml-base.dll"), "user dll");
+    const userFiles = ["ggml-base.dll", "ggml-other.bin", "keep.txt"];
+    const savedDir = () => JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8")).modelsDir;
+
+    assert.deepEqual(await api.changeModelsDir(custom), { success: true, modelsDir: custom });
+    assert.equal(fs.existsSync(modelPath), false);
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(savedDir(), custom);
+
+    const network = holdDownload();
+    const pending = api.downloadModel("tiny");
+    network.respond();
+    await pending;
+    assert.equal(paths.getModelPath("tiny"), path.join(custom, "ggml-tiny.bin"));
+    assert.deepEqual(fs.readFileSync(path.join(custom, "ggml-tiny.bin")), payload);
+
+    await api.cleanupModels();
+    assert.deepEqual(fs.readdirSync(custom).sort(), userFiles);
+
+    assert.equal((await api.changeModelsDir("relative/models")).success, false);
+    assert.equal(paths.MODELS_DIR, custom);
+
+    assert.equal((await api.changeModelsDir("")).success, true);
+    assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+    assert.equal(savedDir(), "");
+    assert.deepEqual(fs.readdirSync(custom).sort(), userFiles);
+  });
+});
+
+test("a failed settings save keeps the old models and folder", () => {
+  runScenario(async () => {
+    const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "Other Models");
+    fs.writeFileSync(paths.SETTINGS_PATH + ".lock", "held");
+    const result = await api.changeModelsDir(custom);
+    assert.equal(result.success, false);
+    assert.equal(fs.existsSync(modelPath), true);
+    assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+    assert.equal(fs.existsSync(lockPath), false);
   });
 });

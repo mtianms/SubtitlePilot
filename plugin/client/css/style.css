@@ -190,18 +190,6 @@ textarea {
   font-size: 14px;
 }
 
-.startup-loading-detail {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.startup-loading-card .secondary-btn {
-  margin-top: 4px;
-}
-
 /* Scrollbar */
 ::-webkit-scrollbar {
   width: 10px;
@@ -459,6 +447,13 @@ input:focus-visible,
 .danger-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.models-dir-path {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: break-all;
 }
 
 .tab-content {

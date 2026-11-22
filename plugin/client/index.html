@@ -42,6 +42,21 @@
           </button>
         </div>
 
+        <div class="control-group" style="margin-top: 10px">
+          <span class="models-title">Models Location</span>
+          <div id="models-dir-path" class="models-dir-path" title=""></div>
+          <div style="display: flex; gap: 6px; margin-top: 6px">
+            <button type="button" id="change-models-dir-btn" class="secondary-btn" style="flex: 1"
+              title="Choose a different folder for AI models. Current models will be deleted.">
+              Change Location…
+            </button>
+            <button type="button" id="reset-models-dir-btn" class="secondary-btn" style="flex: 1"
+              title="Use the default models folder. Current models will be deleted.">
+              Reset to Default
+            </button>
+          </div>
+        </div>
+
         <div id="uninstall-status" class="status-message hidden" role="status" aria-live="polite"
           aria-atomic="true"></div>
 
@@ -138,10 +153,6 @@
     <div class="startup-loading-card">
       <div id="startup-spinner" class="startup-spinner" aria-hidden="true"></div>
       <strong id="startup-loading-message">Starting SubtitlePilot...</strong>
-      <p id="startup-loading-detail" class="startup-loading-detail hidden" role="alert"></p>
-      <button type="button" id="startup-retry-btn" class="secondary-btn hidden">
-        Retry download
-      </button>
     </div>
   </div>
 

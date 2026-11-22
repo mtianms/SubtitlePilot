@@ -135,7 +135,6 @@
   const state = {
     apiReady: apiReady,
     setupComplete: false,
-    setupInProgress: false,
     startupInProgress: false,
     startupReady: false,
     startupFailed: false,
@@ -175,10 +174,7 @@
   const elements = {
     // Startup
     startupLoading: document.getElementById("startup-loading"),
-    startupSpinner: document.getElementById("startup-spinner"),
     startupLoadingMessage: document.getElementById("startup-loading-message"),
-    startupLoadingDetail: document.getElementById("startup-loading-detail"),
-    startupRetryBtn: document.getElementById("startup-retry-btn"),
     appShell: document.getElementById("app-shell"),
 
     // Header
@@ -193,6 +189,9 @@
     modelsList: document.getElementById("models-list"),
     modelsTotalSize: document.getElementById("models-total-size"),
     deleteModelsBtn: document.getElementById("delete-models-btn"),
+    modelsDirPath: document.getElementById("models-dir-path"),
+    changeModelsDirBtn: document.getElementById("change-models-dir-btn"),
+    resetModelsDirBtn: document.getElementById("reset-models-dir-btn"),
     uninstallStatus: document.getElementById("uninstall-status"),
     runDiagnosticsBtn: document.getElementById("run-diagnostics-btn"),
     diagnosticsSummary: document.getElementById("diagnostics-summary"),
@@ -258,35 +257,6 @@
     if (elements.appShell) {
       elements.appShell.classList.add("hidden");
       elements.appShell.setAttribute("aria-hidden", "true");
-    }
-    if (elements.startupSpinner) {
-      elements.startupSpinner.classList.remove("hidden");
-    }
-    if (elements.startupLoadingDetail) {
-      elements.startupLoadingDetail.textContent = "";
-      elements.startupLoadingDetail.classList.add("hidden");
-    }
-    if (elements.startupRetryBtn) {
-      elements.startupRetryBtn.classList.add("hidden");
-      elements.startupRetryBtn.disabled = false;
-    }
-  }
-
-  function showStartupRetry(message, detail = "") {
-    updateStartupLoading(message);
-    if (elements.startupSpinner) {
-      elements.startupSpinner.classList.add("hidden");
-    }
-    if (elements.startupLoadingDetail) {
-      elements.startupLoadingDetail.textContent = detail;
-      elements.startupLoadingDetail.classList.toggle("hidden", !detail);
-    }
-    if (elements.startupRetryBtn) {
-      elements.startupRetryBtn.classList.remove("hidden");
-      elements.startupRetryBtn.disabled = false;
-    }
-    if (elements.startupLoading) {
-      elements.startupLoading.setAttribute("aria-busy", "false");
     }
   }
 
@@ -416,27 +386,7 @@
   }
 
   function sanitizeFormatterOptions(options = {}) {
-    if (DirectAPI && DirectAPI.normalizeFormatterOptions) {
-      return DirectAPI.normalizeFormatterOptions(options);
-    }
-    const removePunctuation =
-      options.removePunctuation !== undefined
-        ? options.removePunctuation !== false
-        : options.removePeriods !== false;
-    return {
-      removePunctuation,
-      trimWhitespace: true,
-      capitalizeSentences:
-        options.removeCapitalization !== true &&
-        options.capitalizeSentences === true,
-      removeCapitalization: options.removeCapitalization === true,
-    };
-  }
-
-  function clampNumber(value, min, max, fallback) {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return fallback;
-    return Math.min(max, Math.max(min, parsed));
+    return DirectAPI ? DirectAPI.normalizeFormatterOptions(options) : options;
   }
 
   function getFormatterOptionsFromUI() {
@@ -1140,7 +1090,6 @@
           logVerbose(`Models Dir: ${pathsInfo.modelsDir}`);
           logVerbose(`Temp Dir: ${pathsInfo.tempDir}`);
           logVerbose(`Plugin Dir: ${pathsInfo.pluginDir}`);
-          logVerbose(`Items Dir: ${pathsInfo.itemsDir}`);
         } catch (e) {
           logVerbose(`Path debug failed: ${e.message}`);
         }
@@ -1199,7 +1148,7 @@
           : "status-text offline";
 
       // Enable controls ONLY if not busy
-      if (!state.operationInProgress && !state.currentJobId && !state.setupInProgress && !state.isExporting) {
+      if (!state.operationInProgress && !state.currentJobId && !state.isExporting) {
         setControlsDisabled(false);
         elements.transcribeBtn.disabled =
           !setupReady || !startupReady || !state.modelReady;
@@ -1239,7 +1188,10 @@
 
   function setControlsDisabled(disabled) {
     state.controlsDisabled = disabled;
-    if (elements.deleteModelsBtn) elements.deleteModelsBtn.disabled = disabled;
+    updateModelsDirUI();
+    if (elements.deleteModelsBtn) {
+      elements.deleteModelsBtn.disabled = disabled || getDownloadedModelsSnapshot().length === 0;
+    }
     if (elements.modelsList) {
       elements.modelsList.querySelectorAll(".model-delete-btn").forEach((button) => {
         button.disabled = disabled;
@@ -1266,7 +1218,7 @@
    * Sets the transcribe button state and manages related UI elements.
    * Controls button text, loading spinner, cancel button visibility, and control states.
    *
-   * @param {'installing'|'transcribing'|'ready'|'disabled'} btnState - The button state to set
+   * @param {'transcribing'|'ready'|'disabled'} btnState - The button state to set
    * @param {string|null} [text=null] - Optional custom button text
    * @returns {void}
    */
@@ -1274,13 +1226,6 @@
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
 
     switch (btnState) {
-      case "installing":
-        elements.transcribeBtn.disabled = true;
-        elements.transcribeBtn.classList.add("loading");
-        if (btnText) btnText.textContent = text || "Installing...";
-        elements.cancelBtn.classList.remove("hidden");
-        setControlsDisabled(true);
-        break;
       case "transcribing":
         elements.transcribeBtn.disabled = true;
         elements.transcribeBtn.classList.add("loading");
@@ -1315,44 +1260,6 @@
     if (elements.progressStatus) {
       elements.progressStatus.textContent =
         btnState === "ready" ? "" : text || btnText?.textContent || "";
-    }
-  }
-
-  async function runSetup() {
-    // Prevent duplicate setup calls
-    if (state.setupInProgress) {
-      logVerbose("Setup already in progress, skipping...");
-      return;
-    }
-
-    state.setupInProgress = true;
-    state.lastProgress = { percent: -1, message: "" };
-    setButtonState("installing");
-    log("Verifying installation...", "info");
-
-    try {
-      if (!DirectAPI) {
-        throw new Error("DirectAPI not available");
-      }
-
-      await DirectAPI.runSetup(
-        {},
-        (percent, message, meta) => updateProgressUI(percent, message, meta),
-        (message) => logVerbose(message),
-      );
-
-      if (state.cancelRequested) {
-        log("Setup cancelled", "warning");
-      } else {
-        state.setupComplete = true;
-        log("Setup complete!", "success");
-      }
-    } catch (error) {
-      if (!state.cancelRequested) log("Setup failed", "error");
-      logVerbose(error.message);
-    } finally {
-      state.setupInProgress = false;
-      if (!state.operationInProgress) resetTranscribeUI();
     }
   }
 
@@ -1391,8 +1298,7 @@
 
     // Update transcribe button with progress
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
-    // Also update button during setup (not just transcription)
-    if (btnText && (state.currentJobId || state.setupInProgress)) {
+    if (btnText && state.currentJobId) {
       if (btnText.textContent !== displayMessage) {
         btnText.textContent = displayMessage;
       }
@@ -1435,10 +1341,6 @@
       log("Download the selected model from the model dropdown first.", "warning");
       return;
     }
-    if (state.setupInProgress) {
-      log("Setup is in progress. Please wait...", "warning");
-      return;
-    }
 
     state.operationInProgress = true;
     state.cancelRequested = false;
@@ -1448,20 +1350,7 @@
     try {
       setButtonState("transcribing", "Preparing...");
       if (!state.setupComplete) {
-        log("Setup required. Verifying dependencies...", "info");
-        await runSetup();
-        if (state.cancelRequested) {
-          throw new Error("Transcription cancelled");
-        }
-        if (!state.setupComplete) {
-          throw new Error("Setup failed. Cannot transcribe.");
-        }
-      }
-
-      const status = DirectAPI.getStatus();
-      if (status.activeJobs && status.activeJobs.length > 0) {
-        log("A transcription is already running. Please wait.", "warning");
-        return;
+        throw new Error("Setup failed. Cannot transcribe.");
       }
 
       const sequenceContext = await getActiveSequenceContext();
@@ -1533,7 +1422,7 @@
       state.cancelRequested = false;
       state.isExporting = false;
       state.operationInProgress = false;
-      if (!state.setupInProgress) resetTranscribeUI();
+      resetTranscribeUI();
     }
   }
 
@@ -1545,7 +1434,7 @@
 
   async function ensureJSXLoaded() {
     const csInterface = new CSInterface();
-    const extPath = getExtensionRootPath();
+    const extPath = DirectAPI ? DirectAPI.getPaths().pluginDir : "";
     if (!extPath) {
       log("Could not find the extension path", "error");
       return false;
@@ -1893,7 +1782,7 @@
       const projectDir = normalizedPath.substring(0, lastSlash);
       const outputDir = path.join(projectDir, "SubtitlePilot");
       fs.mkdirSync(outputDir, { recursive: true });
-      const outputBaseName = sanitizeFileName(sequenceName);
+      const outputBaseName = sanitizeFileName(sequenceName).slice(0, 80);
 
       let outputPath;
       for (let version = 1; ; version++) {
@@ -1984,7 +1873,8 @@
     );
 
     if (!saveSrtEnabled) {
-      if (importResult && importResult.success && importResult.mode === "track") {
+      // Only delete once Premiere dropped its bin reference to the file.
+      if (importResult && importResult.success && importResult.mode === "track" && importResult.cleanupResult === "removed") {
         cleanupTemporarySrt(result.srtPath);
       } else {
         logVerbose(
@@ -2028,9 +1918,7 @@
         DirectAPI.cancelTranscription();
       }
 
-      if (state.setupInProgress) {
-        log("Setup cancelled", "warning");
-      } else if (state.currentJobId) {
+      if (state.currentJobId) {
         log("Transcription cancelled", "warning");
       } else if (state.isExporting) {
         log("Export cancellation requested; waiting for Premiere to finish safely", "warning");
@@ -2073,7 +1961,7 @@
 
     let result;
     try {
-      result = await evalScriptWithTimeout(csInterface, script);
+      result = await evalScriptWithTimeout(csInterface, script, EXPORT_EVAL_TIMEOUT_MS);
     } catch (error) {
       log("Caption import bridge failed", "warning");
       logVerbose(error.message);
@@ -2154,6 +2042,7 @@
     elements.settingsModal.setAttribute("aria-hidden", "false");
     elements.settingsBtn.setAttribute("aria-expanded", "true");
     refreshModelUIs();
+    updateModelsDirUI();
     elements.closeModalBtn.focus();
   }
 
@@ -2805,66 +2694,66 @@
     }
   }
 
-  // ========================================================================
-  // CEP/Node Startup
-  // ========================================================================
-
-  // Store extension path globally
-  let extensionRootPath = "";
-
-  /**
-   * Clean a path from file:// prefix and URL encoding
-   */
-  function cleanPath(path) {
-    if (!path) return "";
-
-    // Remove file:/// prefix
-    let cleanedPath = path.replace(/^file:\/\/\//, "");
-
-    // Decode URL encoding (%20 -> space, %28 -> (, etc.)
-    try {
-      cleanedPath = decodeURIComponent(cleanedPath);
-    } catch (e) {
-      logVerbose(`Path decoding skipped: ${e.message}`);
-    }
-
-    // Remove the panel entry path if the CEP API fallback returns a file URL.
-    cleanedPath = cleanedPath.replace(/\/index\.html$/i, "");
-    cleanedPath = cleanedPath.replace(/[\\/]client$/i, "");
-
-    // Convert forward slashes to backslashes for Windows
-    cleanedPath = cleanedPath.replace(/\//g, "\\");
-
-    // Handle edge case: if path starts with \ and then a drive letter, remove leading \
-    if (/^\\[A-Za-z]:/.test(cleanedPath)) {
-      cleanedPath = cleanedPath.substring(1);
-    }
-
-    return cleanedPath;
+  function updateModelsDirUI() {
+    if (!DirectAPI || !elements.modelsDirPath) return;
+    const { modelsDir, defaultModelsDir } = DirectAPI.getPaths();
+    elements.modelsDirPath.textContent = modelsDir;
+    elements.modelsDirPath.title = modelsDir;
+    const busy = state.operationInProgress || state.controlsDisabled;
+    elements.changeModelsDirBtn.disabled = busy;
+    elements.resetModelsDirBtn.disabled = busy || modelsDir === defaultModelsDir;
   }
 
-  function getExtensionRootPath() {
-    if (extensionRootPath) return extensionRootPath;
+  function pickModelsFolder(initialPath) {
+    const result = window.cep.fs.showOpenDialogEx(false, true, "Select Models Folder", initialPath);
+    return result && result.err === 0 && result.data && result.data[0] ? result.data[0] : "";
+  }
 
+  /**
+   * Switches the models folder. Existing models are deleted (not moved) after a warning.
+   * @param {boolean} reset - true restores the default folder
+   */
+  async function changeModelsDir(reset) {
+    if (!DirectAPI || state.operationInProgress || state.controlsDisabled) return;
+    const { modelsDir, defaultModelsDir } = DirectAPI.getPaths();
+    const target = reset ? "" : pickModelsFolder(modelsDir);
+    // Nothing to change: skip the delete warning entirely.
+    const sameDir = (a, b) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+    if (reset ? sameDir(modelsDir, defaultModelsDir) : !target || sameDir(require("path").resolve(target), modelsDir)) return;
+
+    const confirmed = await showConfirmDialog(
+      reset ? "Reset Models Location" : "Change Models Location",
+      "All downloaded AI models in the current folder will be DELETED and must be downloaded again in the new location. Continue?",
+    );
+    if (!confirmed || state.operationInProgress || state.controlsDisabled) return;
+
+    state.operationInProgress = true;
+    updateModelsDirUI();
+    elements.uninstallStatus.className = "status-message";
+    elements.uninstallStatus.textContent = "Changing models location...";
     try {
-      const csInterface = new CSInterface();
-      let rawPath = csInterface.getSystemPath("extension");
-
-      // Clean the path
-      if (rawPath) {
-        extensionRootPath = cleanPath(rawPath);
+      const result = await DirectAPI.changeModelsDir(target);
+      if (!result || !result.success) {
+        throw new Error(result && result.message ? result.message : "Could not change location");
       }
-
-      // Fallback: try to get path from document location
-      if (!extensionRootPath || extensionRootPath === "") {
-        const currentPath = window.location.href;
-        extensionRootPath = cleanPath(currentPath);
-      }
-    } catch (e) {
-      logVerbose(`Error getting extension path: ${e.message}`);
+      state.modelReady = getDownloadedModelsSnapshot().some(
+        (model) => model.key === state.selectedModel,
+      );
+      updateModelAvailabilityUI();
+      elements.uninstallStatus.textContent = `Models location: ${result.modelsDir}`;
+      elements.uninstallStatus.classList.add("success");
+      log(`Models location changed to ${result.modelsDir}`, "success");
+    } catch (error) {
+      elements.uninstallStatus.textContent = `Error: ${error.message}`;
+      elements.uninstallStatus.classList.add("error");
+      log("Failed to change models location", "error");
+      logVerbose(error.message);
+    } finally {
+      state.operationInProgress = false;
+      resetTranscribeUI();
+      refreshModelUIs(true);
+      updateModelsDirUI();
     }
-
-    return extensionRootPath;
   }
 
   // ========================================================================
@@ -2873,11 +2762,6 @@
 
   function initEventListeners() {
     // Settings
-    if (elements.startupRetryBtn) {
-      elements.startupRetryBtn.addEventListener("click", () => {
-        void initializeStartup();
-      });
-    }
     elements.settingsBtn.addEventListener("click", openSettings);
     elements.closeModalBtn.addEventListener("click", closeSettings);
     elements.settingsModal.addEventListener("click", (e) => {
@@ -2892,6 +2776,12 @@
     // Settings actions
     if (elements.deleteModelsBtn) {
       elements.deleteModelsBtn.addEventListener("click", deleteModelsCache);
+    }
+    if (elements.changeModelsDirBtn) {
+      elements.changeModelsDirBtn.addEventListener("click", () => changeModelsDir(false));
+    }
+    if (elements.resetModelsDirBtn) {
+      elements.resetModelsDirBtn.addEventListener("click", () => changeModelsDir(true));
     }
     if (elements.runDiagnosticsBtn) {
       elements.runDiagnosticsBtn.addEventListener("click", runDiagnostics);
@@ -3162,7 +3052,6 @@
     updateStartupLoading("Starting plugin...");
 
     let statusData = null;
-    let keepStartupOverlay = false;
 
     try {
       if (!DirectAPI) throw new Error("DirectAPI not available");
@@ -3199,32 +3088,35 @@
         const modelName = state.selectedModel;
         updateStartupLoading(`Downloading ${modelName} model...`);
         log(`Downloading ${modelName} model...`, "info");
-        await DirectAPI.downloadModel(modelName, (percent) => {
-          const progress = Number.isFinite(percent) ? `: ${percent}%` : "...";
-          updateStartupLoading(`Downloading ${modelName} model${progress}`);
-        });
-        state.modelReady = true;
-        log(`${modelName} model downloaded successfully!`, "success");
+        try {
+          await DirectAPI.downloadModel(modelName, (percent) => {
+            const progress = Number.isFinite(percent) ? `: ${percent}%` : "...";
+            updateStartupLoading(`Downloading ${modelName} model${progress}`);
+          });
+          state.modelReady = true;
+          log(`${modelName} model downloaded successfully!`, "success");
+        } catch (error) {
+          // Don't block the panel: the model dropdown offers download with Cancel.
+          state.modelReady = false;
+          log(`${modelName} model download failed. Download it from the model dropdown.`, "error");
+          logVerbose(error.message);
+        }
         refreshModelUIs(true);
       }
 
       updateStartupLoading("Ready");
+      sweepStaleTempAudio();
     } catch (error) {
       state.startupFailed = true;
       state.modelReady = false;
       log("Startup check failed", "error");
       logVerbose(error.message);
-      if (statusData && state.setupComplete && !state.modelReady) {
-        keepStartupOverlay = true;
-        showStartupRetry("Model download failed", error.message);
-      } else {
-        updateStartupLoading("Startup check failed");
-      }
+      updateStartupLoading("Startup check failed");
 
       if (!statusData) updateUI(false);
     } finally {
       state.startupInProgress = false;
-      state.startupReady = !keepStartupOverlay;
+      state.startupReady = true;
 
       if (statusData) {
         updateUI(true, statusData);
@@ -3232,16 +3124,36 @@
         updateUI(false);
       }
 
-      if (!keepStartupOverlay) {
-        finishStartupLoading();
-      }
+      finishStartupLoading();
 
-      if (keepStartupOverlay) {
-        setButtonState("disabled", "Download model to continue");
-      } else if (state.apiReady && state.setupComplete) {
+      if (state.apiReady && state.setupComplete) {
         setButtonState("ready");
       } else {
         setButtonState("disabled", "Setup required");
+      }
+    }
+  }
+
+  // Other panels may still be using fresh WAVs, so only remove day-old leftovers.
+  function sweepStaleTempAudio() {
+    const fs = require("fs");
+    const path = require("path");
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    let tempDir = "";
+    let names = [];
+    try {
+      tempDir = DirectAPI.getPaths().tempDir;
+      names = fs.readdirSync(tempDir);
+    } catch (error) {
+      logVerbose(`Temp sweep skipped: ${error.message}`);
+    }
+    for (const name of names) {
+      if (!name.endsWith("_audio.wav")) continue;
+      const file = path.join(tempDir, name);
+      try {
+        if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
+      } catch (error) {
+        logVerbose(`Could not remove stale temp audio ${name}: ${error.message}`);
       }
     }
   }

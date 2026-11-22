@@ -167,7 +167,6 @@ function getBestWhisperBinary(binDir, preferGpu = true) {
 
 module.exports = {
   detectGPU,
-  resolveNvidiaSmi,
   getGpuStatusString,
   getBestWhisperBinary,
 };

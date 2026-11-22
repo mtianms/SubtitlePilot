@@ -11,7 +11,7 @@ const paths = require("./paths");
 const gpuDetect = require("./gpu-detect");
 const transcribeLib = require("./transcribe");
 const downloader = require("./downloader");
-const { withModelStorageLock } = require("./model-storage");
+const { withModelStorageLock, isModelSizeValid } = require("./model-storage");
 const logger = require("./logger");
 const {
   validateSettings,
@@ -30,13 +30,19 @@ function invalidateModelsCache() {
   modelsCacheTime = 0;
 }
 
-function applyLoggingSettings(settings = {}) {
+function applySettings(settings = {}) {
   const verboseSetting =
     typeof settings.verboseLogging === "boolean"
       ? settings.verboseLogging
       : settings.verbose;
 
   logger.setVerboseEnabled(verboseSetting === true);
+
+  if (paths.setModelsDir(settings.modelsDir)) {
+    invalidateModelsCache();
+    transcribeLib.clearPreparedModels();
+    logger.info(`Models folder: ${paths.MODELS_DIR}`);
+  }
 }
 
 // ============================================================================
@@ -67,12 +73,12 @@ function readSettingsFromDisk() {
 function getSettingsFromFile() {
   try {
     const { sanitized } = readSettingsFromDisk();
-    applyLoggingSettings(sanitized);
+    applySettings(sanitized);
     return sanitized;
   } catch (e) {
     logger.error("Error reading settings", e);
   }
-  applyLoggingSettings({});
+  applySettings({});
   return {};
 }
 
@@ -101,7 +107,7 @@ function saveSettingsToFile(settings) {
     }
     const updated = { ...current.sanitized, ...validation.sanitized };
     writeFileAtomic(paths.SETTINGS_PATH, JSON.stringify(updated, null, 2));
-    applyLoggingSettings(updated);
+    applySettings(updated);
     logger.debug("Settings saved successfully");
     return true;
   } catch (e) {
@@ -129,17 +135,97 @@ function saveSettingsToFile(settings) {
   }
 }
 
+// Caller must hold the model storage lock. Deletes only files SubtitlePilot
+// creates so a user-chosen folder (e.g. Documents) never loses other content.
+async function deleteModelFiles(modelsDir) {
+  let files;
+  try {
+    files = await fs.promises.readdir(modelsDir);
+  } catch (e) {
+    if (e.code === "ENOENT") return;
+    throw e;
+  }
+  const keys = Object.keys(MODEL_INFO);
+  for (const file of files) {
+    const owned = keys.some((key) => {
+      const model = `ggml-${key}.bin`;
+      return file === model || file === `${model}.old` ||
+        (file.startsWith(`${model}.`) && file.endsWith(".part"));
+    });
+    if (owned) await fs.promises.rm(path.join(modelsDir, file), { force: true });
+  }
+  invalidateModelsCache();
+  transcribeLib.clearPreparedModels();
+}
+
 /**
  * Cleanup models (delete all downloaded models)
  */
 async function cleanupModelsFromDisk() {
   return withModelStorageLock(paths.MODELS_DIR, async () => {
-    await fs.promises.rm(paths.MODELS_DIR, { recursive: true, force: true });
-    await fs.promises.mkdir(paths.MODELS_DIR, { recursive: true });
-    invalidateModelsCache();
+    await deleteModelFiles(paths.MODELS_DIR);
     logger.info("All models deleted");
-    transcribeLib.clearPreparedModels();
   });
+}
+
+/**
+ * Move model storage to a new folder. Models in the current folder are deleted
+ * (not moved) and must be downloaded again.
+ * @param {string} dir - Absolute folder path; empty restores the default
+ */
+async function changeModelsDir(dir) {
+  if (transcribeLib.getActiveJobs().length > 0 || downloader.hasActiveDownloads()) {
+    return {
+      success: false,
+      message: "Cannot change the models folder while a download or transcription is running.",
+    };
+  }
+  if (dir && !path.isAbsolute(dir)) {
+    return { success: false, message: "Models folder must be an absolute path." };
+  }
+  const target = dir ? path.resolve(dir) : paths.DEFAULT_MODELS_DIR;
+  const oldDir = paths.MODELS_DIR;
+  const sameDir = process.platform === "win32"
+    ? target.toLowerCase() === oldDir.toLowerCase()
+    : target === oldDir;
+  if (sameDir) return { success: true, modelsDir: oldDir };
+
+  const checks = [];
+  checkDirectoryWritable(target, "Models folder", checks);
+  if (checks[0].status !== "ok") {
+    return { success: false, message: `Models folder is not writable: ${checks[0].detail}` };
+  }
+
+  const value = target.toLowerCase() === paths.DEFAULT_MODELS_DIR.toLowerCase() ? "" : target;
+  const saveOrThrow = () => {
+    if (!saveSettingsToFile({ modelsDir: value })) {
+      throw new Error("Could not save settings. The models folder was not changed.");
+    }
+  };
+  let message;
+  try {
+    if (!fs.existsSync(oldDir)) {
+      // Old folder is gone (e.g. unplugged drive): nothing to delete or lock.
+      saveOrThrow();
+    } else {
+      // Hold the old folder's lock so no download lands there mid-switch.
+      await withModelStorageLock(oldDir, async () => {
+        saveOrThrow();
+        try {
+          await deleteModelFiles(oldDir);
+        } catch (e) {
+          logger.error(`Could not delete old models in ${oldDir}`, e);
+          message = `Models folder changed, but some old model files could not be removed from ${oldDir}.`;
+        }
+      });
+    }
+  } catch (e) {
+    return { success: false, message: e.message };
+  }
+  logger.info(`Models folder changed to ${paths.MODELS_DIR}`);
+  return message
+    ? { success: true, message, modelsDir: paths.MODELS_DIR }
+    : { success: true, modelsDir: paths.MODELS_DIR };
 }
 
 /**
@@ -169,7 +255,7 @@ function getDownloadedModelsFromDisk() {
         const sizeMB = Math.round(stats.size / (1024 * 1024));
 
         const info = MODEL_INFO[modelKey];
-        if (!info || sizeMB < info.expectedSize * 0.9) continue;
+        if (!info || !isModelSizeValid(filePath, info.expectedSize)) continue;
 
         models.push({
           key: modelKey,
@@ -266,7 +352,6 @@ function collectDiagnostics() {
   checkDirectoryWritable(paths.SUBTITLEPILOT_DATA_DIR, "User data folder", checks);
   checkDirectoryWritable(paths.MODELS_DIR, "Models folder", checks);
   checkDirectoryWritable(paths.TEMP_DIR, "Temp folder", checks);
-  checkDirectoryWritable(paths.ITEMS_DIR, "Premiere items folder", checks);
 
   try {
     const settingsDir = path.dirname(paths.SETTINGS_PATH);
@@ -394,8 +479,7 @@ function collectDiagnostics() {
           continue;
         }
 
-        const minimumSize = modelInfo.expectedSize * 0.9;
-        if (sizeMB >= minimumSize) {
+        if (isModelSizeValid(modelPath, modelInfo.expectedSize)) {
           addDiagnostic(
             checks,
             "ok",
@@ -486,6 +570,7 @@ const DirectAPI = {
    * Initialize paths
    */
   initPaths() {
+    getSettingsFromFile(); // Applies the saved models folder before creating it
     paths.ensureDirectories();
   },
 
@@ -518,31 +603,6 @@ const DirectAPI = {
   },
 
   /**
-   * POST /api/setup
-   * @param {object} options - Setup options
-   * @param {function} onProgress - Progress callback
-   * @param {function} onStatus - Status callback
-   * @returns {Promise<object>} Setup result
-   */
-  async runSetup(options = {}, onProgress, onStatus) {
-    paths.ensureDirectories();
-
-    const runtime = paths.getRuntimeStatus();
-    if (!runtime.complete) {
-      const detail = runtime.missingFiles.length
-        ? ` Missing: ${runtime.missingFiles.join(", ")}.`
-        : "";
-      throw new Error(`Whisper runtime is incomplete.${detail}`);
-    }
-
-    if (onProgress) onProgress(100, "Setting up: 100%");
-    if (onStatus) onStatus("Binaries verified. Ready!");
-
-    logger.info("Setup complete");
-    return { success: true, ...this.getStatus().setup };
-  },
-
-  /**
    * Verify the selected model during plugin startup without downloading it.
    * @param {string} modelKey - Model key
    * @param {function} onProgress - Progress callback
@@ -550,6 +610,7 @@ const DirectAPI = {
    * @returns {Promise<object>} Model readiness result
    */
   async prepareModel(modelKey, onProgress, onStatus, options = {}) {
+    getSettingsFromFile(); // Pick up a models folder changed by another panel
     paths.ensureDirectories();
     return transcribeLib.prepareModel(modelKey, onProgress, onStatus, undefined, options);
   },
@@ -562,6 +623,7 @@ const DirectAPI = {
    * @returns {Promise<object>} Transcription result
    */
   async transcribe(options, onProgress, onStatus) {
+    getSettingsFromFile(); // Pick up a models folder changed by another panel
     return await transcribeLib.transcribe(options, onProgress, onStatus);
   },
 
@@ -600,6 +662,15 @@ const DirectAPI = {
   async cleanupModels() {
     await cleanupModelsFromDisk();
     return { success: true, message: "All models deleted" };
+  },
+
+  /**
+   * Change the models folder. Deletes models in the current folder.
+   * @param {string} dir - Absolute folder path; empty restores the default
+   * @returns {Promise<object>} { success, message?, modelsDir? }
+   */
+  async changeModelsDir(dir) {
+    return changeModelsDir(dir);
   },
 
   /**
@@ -653,6 +724,7 @@ const DirectAPI = {
    * @returns {Promise<object>} Download result
    */
   async downloadModel(modelKey, onProgress) {
+    getSettingsFromFile(); // Pick up a models folder changed by another panel
     if (transcribeLib.getActiveJobs().length > 0) {
       throw new Error("Cannot download a model while transcription is active.");
     }

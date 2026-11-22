@@ -57,7 +57,11 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   const nodes = new Map();
   const api = {
     init() {},
-    getStatus: () => ({ activeJobs: [] }),
+    getPaths: () => ({
+      modelsDir: "models", defaultModelsDir: "models", tempDir: os.tmpdir(),
+      pluginDir: path.resolve(__dirname, "../plugin"),
+    }),
+    normalizeFormatterOptions: require("../plugin/lib/utils").normalizeFormatterOptions,
     cancelTranscription() {},
     getDownloadedModels: () => [],
     ...apiOverrides,
@@ -218,6 +222,7 @@ function exportPanel(t, onExport) {
   return loadPanel({
     getPaths: () => ({
       assetsDir: path.resolve(__dirname, "../plugin/client/assets"), tempDir: dir,
+      pluginDir: path.resolve(__dirname, "../plugin"),
     }),
   }, (script, callback) => {
     if (!script.includes("$._PPP_.exportSequenceAudio(")) return callback("OK");
@@ -363,8 +368,9 @@ test("an asynchronous model deletion blocks Transcribe until deletion finishes",
 });
 
 for (const scenario of [
-  { save: false, reply: { success: true, mode: "track" }, keep: false },
-  { save: true, reply: { success: true, mode: "track" }, keep: true },
+  { save: false, reply: { success: true, mode: "track", cleanupResult: "removed" }, keep: false },
+  { save: false, reply: { success: true, mode: "track", cleanupResult: "failed" }, keep: true },
+  { save: true, reply: { success: true, mode: "track", cleanupResult: "kept" }, keep: true },
   { save: false, reply: { success: true, mode: "bin" }, keep: true },
   { save: false, reply: { success: false, mode: "track" }, keep: true },
   { save: false, reply: "EvalScript error.", keep: true },
@@ -424,7 +430,7 @@ test("independent panels reserve different SRT versions through import and prese
   await new Promise(setImmediate);
   assert.equal(typeof finishImport, "function");
   assert.equal(fs.existsSync(`${firstPath}.lock`), true, "claim stays held during host import");
-  finishImport(JSON.stringify({ success: true, mode: "track" }));
+  finishImport(JSON.stringify({ success: true, mode: "track", cleanupResult: "removed" }));
   await firstOperation;
   assert.equal(fs.existsSync(firstPath), false);
   assert.equal(fs.existsSync(`${firstPath}.lock`), false);
@@ -498,7 +504,7 @@ for (const save of [false, true]) {
     const importing = panel.handleTranscriptionComplete({ srtPath, subtitleCount: 1 }, {}, sequence);
     assert.equal(keepInBin, save);
     panel.state.saveSrtEnabled = !save;
-    finishImport(JSON.stringify({ success: true, mode: "track" }));
+    finishImport(JSON.stringify({ success: true, mode: "track", cleanupResult: save ? "kept" : "removed" }));
     await importing;
     assert.equal(fs.existsSync(srtPath), save);
   });

@@ -19,24 +19,31 @@ const MODEL_SHA256 = {
 const verifiedModelCache = new Map();
 
 async function withModelStorageLock(modelsDir, operation) {
-  // Keep the lock outside the directory that delete-all removes.
-  const lockPath = `${path.resolve(modelsDir)}.lock`;
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  fs.mkdirSync(modelsDir, { recursive: true });
+  const lockPath = path.join(path.resolve(modelsDir), ".subtitlepilot.lock");
   let lockFd;
-  try {
-    lockFd = fs.openSync(lockPath, "wx");
-  } catch (error) {
-    if (error.code === "EEXIST") {
+  for (let attempt = 0; lockFd === undefined; attempt++) {
+    try {
+      lockFd = fs.openSync(lockPath, "wx");
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const stale = attempt === 0 ? readStaleLock(lockPath) : null;
+      // Re-read right before unlinking so a fresh lock another panel just took is kept.
+      // shortcut: a microsecond window remains between re-read and unlink; fine for a few panels.
+      if (stale !== null && readLock(lockPath) === stale) {
+        try { fs.unlinkSync(lockPath); } catch (e) { if (e.code !== "ENOENT") throw e; }
+        continue;
+      }
       const busy = new Error(
         `Model storage is busy: ${lockPath}. Wait for other SubtitlePilot panels to finish. If a process crashed, close all panels and stop Whisper before manually removing this lock file.`,
       );
       busy.code = "MODEL_STORAGE_BUSY";
       throw busy;
     }
-    throw error;
   }
 
   try {
+    fs.writeSync(lockFd, String(process.pid));
     return await operation();
   } finally {
     try {
@@ -57,6 +64,28 @@ async function withModelStorageLock(modelsDir, operation) {
     } finally {
       if (lockFd !== undefined) fs.closeSync(lockFd);
     }
+  }
+}
+
+function readLock(lockPath) {
+  try {
+    return fs.readFileSync(lockPath, "utf8");
+  } catch (error) {
+    return null;
+  }
+}
+
+// Returns the lock content when it names a pid of a process that no longer exists, else null.
+function readStaleLock(lockPath) {
+  const content = readLock(lockPath);
+  if (content === null || !/^\d+$/.test(content)) return null;
+  const pid = Number(content);
+  if (pid === process.pid) return null;
+  try {
+    process.kill(pid, 0);
+    return null;
+  } catch (error) {
+    return error.code === "ESRCH" ? content : null;
   }
 }
 

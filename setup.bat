@@ -15,8 +15,11 @@ set "BACKUP_DIR=%PLUGIN_DIR%\bin.old"
 
 if not exist "%PLUGIN_DIR%\CSXS\manifest.xml" goto :plugin_missing
 
+rem Skip only if the installed runtime came from the currently pinned archive.
+set "INSTALLED_SHA256="
+if exist "%BIN_DIR%\runtime.sha256" set /p INSTALLED_SHA256=<"%BIN_DIR%\runtime.sha256"
 call :validate_runtime "%BIN_DIR%" >nul 2>nul
-if not errorlevel 1 (
+if not errorlevel 1 if /i "%INSTALLED_SHA256%"=="%RUNTIME_SHA256%" (
     echo Runtime already installed.
     pause
     exit /b 0
@@ -43,6 +46,9 @@ if errorlevel 1 goto :extract_failed
 
 call :validate_runtime "%TEMP_DIR%"
 if errorlevel 1 goto :validation_failed
+
+>"%TEMP_DIR%\runtime.sha256" echo %RUNTIME_SHA256%
+if errorlevel 1 goto :extract_failed
 
 if exist "%BIN_DIR%" (
     ren "%BIN_DIR%" "bin.old"

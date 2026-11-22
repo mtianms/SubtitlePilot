@@ -10,10 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const paths = require("./paths");
 const { getBestWhisperBinary } = require("./gpu-detect");
-const {
-  cancelModelDownload,
-  cancelAllDownloads,
-} = require("./downloader");
+const { cancelAllDownloads } = require("./downloader");
 const {
   withModelStorageLock,
   isModelDownloadedUnlocked,
@@ -80,6 +77,10 @@ async function prepareModel(
   shouldCancel = () => false,
   options = {},
 ) {
+  // Size-only checks are safe unlocked; checksum reads must not race a download.
+  if (options.verifyChecksum === false) {
+    return prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, options);
+  }
   return withModelStorageLock(paths.MODELS_DIR, () =>
     prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, options),
   );
@@ -181,11 +182,7 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
   const reportProgress = (...args) => progress(...args);
   const jobId = generateJobId();
 
-  // ponytail: one transcription at a time; Whisper/model files are shared and
-  // parallel jobs otherwise race on downloads, GPU memory, and output paths.
-  if (activeProcesses.size > 0) {
-    throw new Error("Another transcription is already running. Please wait.");
-  }
+  // The model storage lock (held by transcribe) keeps this to one job at a time.
   const jobState = {
     proc: null,
     cancelled: false,
@@ -410,7 +407,7 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
 
       const parseOutput = (output) => {
         if (jobState.cancelled) return;
-        const progressMatch = output.match(/(\d+)\s*%/);
+        const progressMatch = output.match(/progress\s*=\s*(\d+)%/);
         if (progressMatch) {
           const parsed = parseInt(progressMatch[1], 10);
           if (parsed >= 0 && parsed <= 100 && parsed > whisperProgress) {
@@ -464,20 +461,15 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
           logger.info(`Transcription completed successfully: ${jobId}`);
           settleResolve({ success: true, stdout, stderr });
         } else {
-          // Extract short error message with context
-          let shortError = "Transcription error";
-          if (stderr.includes("out of memory")) {
-            shortError = "GPU out of memory - try CPU mode or smaller model";
-          } else if (stderr.includes("model")) {
-            shortError = "Model loading failed";
-          } else if (stderr.includes("audio")) {
-            shortError = "Audio processing failed";
-          }
+          const shortError = stderr.includes("out of memory")
+            ? "GPU out of memory - try CPU mode or smaller model"
+            : "Transcription error";
+          const lastLine = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop();
           logger.error(
             `Transcription failed: ${shortError}`,
-            new Error(stderr.slice(0, 500)),
+            new Error(stderr.slice(-2000)),
           );
-          settleReject(new Error(shortError));
+          settleReject(new Error(lastLine ? `${shortError}: ${lastLine}` : shortError));
         }
       });
 
@@ -624,23 +616,6 @@ function killProcess(proc) {
 }
 
 /**
- * Cancel transcription
- * @param {string} jobId - Job ID to cancel
- * @returns {boolean} True if cancelled
- */
-function cancelTranscription(jobId) {
-  const jobState = activeProcesses.get(jobId);
-  if (jobState) {
-    jobState.cancelled = true;
-    if (!jobState.proc) cancelModelDownload(jobState.model);
-    killProcess(jobState.proc);
-    logger.info(`Transcription cancelled: ${jobId}`);
-    return true;
-  }
-  return false;
-}
-
-/**
  * Cancel all active processes
  */
 function cancelAll() {
@@ -663,25 +638,6 @@ function getActiveJobs() {
   return Array.from(activeProcesses.keys());
 }
 
-function isModelActive(modelName) {
-  for (const jobState of activeProcesses.values()) {
-    if (jobState.model === modelName) return true;
-  }
-  return false;
-}
-
-function markModelReady(modelName) {
-  if (MODEL_INFO[modelName]) {
-    modelReadiness.set(modelName, {
-      success: true,
-      ready: true,
-      model: modelName,
-      verified: true,
-      fingerprint: getModelFingerprint(modelName),
-    });
-  }
-}
-
 function invalidatePreparedModel(modelName) {
   modelReadiness.delete(modelName);
 }
@@ -693,12 +649,8 @@ function clearPreparedModels() {
 module.exports = {
   transcribe,
   prepareModel,
-  markModelReady,
   invalidatePreparedModel,
   clearPreparedModels,
-  cancelTranscription,
   cancelAll,
   getActiveJobs,
-  isModelActive,
-  generateJobId,
 };

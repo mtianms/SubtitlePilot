@@ -9,7 +9,6 @@ const LOG_LEVELS = {
   WARN: 1,
   INFO: 2,
   DEBUG: 3,
-  VERBOSE: 4,
 };
 
 const DEFAULT_LOG_LEVEL = LOG_LEVELS.INFO;
@@ -74,30 +73,6 @@ function debug(message) {
 }
 
 /**
- * Log a verbose message
- * @param {string} message - Verbose message
- */
-function verbose(message) {
-  if (currentLogLevel >= LOG_LEVELS.VERBOSE) {
-    console.log(formatMessage("VERBOSE", message));
-  }
-}
-
-/**
- * Set the current log level
- * @param {number} level - Log level from LOG_LEVELS
- */
-function setLogLevel(level) {
-  if (
-    Number.isInteger(level) &&
-    level >= LOG_LEVELS.ERROR &&
-    level <= LOG_LEVELS.VERBOSE
-  ) {
-    currentLogLevel = level;
-  }
-}
-
-/**
  * Enable debug output when verbose logging is enabled in UI settings.
  * Normal mode keeps user-facing milestones only.
  * @param {boolean} enabled - Whether verbose/debug output is enabled
@@ -120,8 +95,6 @@ module.exports = {
   warn,
   info,
   debug,
-  verbose,
-  setLogLevel,
   setVerboseEnabled,
   getLogLevel,
 };

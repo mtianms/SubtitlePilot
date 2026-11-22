@@ -159,14 +159,11 @@ $._PPP_ = {
         usedInOutRange: usedInOutRange
       };
       var workAreaType = usedInOutRange ? 1 : 0;
-      var outFile = new File(outputPath);
+      // ExtendScript File decodes %xx; encode so literal "%" in panel paths survives.
+      var outFile = new File(encodeURI(String(outputPath)));
       var outFsName = outFile.fsName;
 
-      var presetFile = new File(presetPath);
-      if (!presetFile.exists) {
-        var p2 = new File(presetPath + "/AudioWav.epr");
-        if (p2.exists) presetFile = p2;
-      }
+      var presetFile = new File(encodeURI(String(presetPath)));
       if (!presetFile.exists) {
         return autocaptionJSONStringify({ success: false, message: "Audio export preset not found" });
       }
@@ -214,18 +211,14 @@ $._PPP_ = {
       var seq = app.project.activeSequence;
       if (!seq) return autocaptionJSONStringify({ success: false, message: "No active sequence", debug: debugLog });
 
-      function normalizeProjectPath(value) {
-        return String(value || "").replace(/\\/g, "/").toLowerCase();
-      }
-
       if (!expectedSequenceId || String(seq.sequenceID || "") !== String(expectedSequenceId)) {
         return autocaptionJSONStringify({ success: false, message: "Active sequence changed. SRT was not imported.", debug: debugLog });
       }
-      if (expectedProjectPath && normalizeProjectPath(app.project.path) !== normalizeProjectPath(expectedProjectPath)) {
+      if (expectedProjectPath && autocaptionNormalizeProjectPath(app.project.path) !== autocaptionNormalizeProjectPath(expectedProjectPath)) {
         return autocaptionJSONStringify({ success: false, message: "Premiere project changed. SRT was not imported.", debug: debugLog });
       }
 
-      var srtFile = new File(srtPath);
+      var srtFile = new File(encodeURI(String(srtPath)));
       if (!srtFile.exists) return autocaptionJSONStringify({ success: false, message: "SRT file not found at " + srtFile.fsName, debug: debugLog });
 
       var rootItem = app.project.rootItem;
@@ -256,7 +249,10 @@ $._PPP_ = {
       }
 
       var importResult = app.project.importFiles([srtFile.fsName], true, importTarget, false);
-      if (!importResult) return autocaptionJSONStringify({ success: false, message: "importFiles returned false", debug: debugLog });
+      if (!importResult) {
+        if (!keepInBin) try { importTarget.deleteBin(); } catch (cleanupErr) {}
+        return autocaptionJSONStringify({ success: false, message: "importFiles returned false", debug: debugLog });
+      }
 
       var importedItem = null;
       var searchName = srtFile.name;
@@ -280,13 +276,13 @@ $._PPP_ = {
             importedItem = item;
             break;
           }
-          if (!importedItem) importedItem = item;
         }
       }
 
       if (!importedItem) {
         var binItems = [];
         for (var b = 0; b < importTarget.children.numItems; b++) binItems.push(importTarget.children[b].name);
+        if (!keepInBin) try { importTarget.deleteBin(); } catch (cleanupErr) {}
         return autocaptionJSONStringify({ success: false, message: "Imported item not found. Items in target: [" + binItems.join(", ") + "]", debug: debugLog });
       }
 

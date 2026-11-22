@@ -91,13 +91,13 @@ Output SRT disimpan di folder project Premiere:
 
 Nama output dipesan dengan file pendamping `<SequenceName>_<N>.srt.lock` sampai transkripsi, import, dan cleanup selesai. Context panel lain melewati nama yang sudah dipakai atau dipesan, sehingga hasil tidak saling menimpa. Setelah crash, reservasi lama tetap dilewati; hapus hanya file `.srt.lock` yang tertinggal setelah semua panel ditutup dan proses Whisper berhenti, bukan file `.srt` hasil transkripsi.
 
-Jika `Save SRT` dimatikan, SRT diimpor ke bin sementara khusus. Setelah Premiere mengonfirmasi caption berhasil masuk timeline, plugin menghapus bin sementara beserta item SRT, lalu menghapus file SRT di disk. Jika impor gagal, timeout, atau hanya masuk bin, file tetap disimpan. Kegagalan penghapusan bin ditampilkan sebagai peringatan.
+Jika `Save SRT` dimatikan, SRT diimpor ke bin sementara khusus. Setelah Premiere mengonfirmasi caption berhasil masuk timeline, plugin menghapus bin sementara beserta item SRT, lalu menghapus file SRT di disk. Jika impor gagal, timeout, atau hanya masuk bin, file tetap disimpan dan bin sementara yang kosong dihapus. Jika penghapusan bin gagal, file SRT juga tetap disimpan agar item di project tidak offline; kegagalan ini ditampilkan sebagai peringatan. Impor SRT memakai timeout panjang yang sama dengan export.
 
 Nilai `Save SRT` diambil sekali saat import dimulai. Mengubah toggle selama import tidak mengubah keputusan penyimpanan untuk import yang sedang berjalan.
 
 Hanya satu operasi Transcribe berjalan dalam satu panel. Setelah menekan Cancel saat persiapan, tunggu operasi lama selesai sebelum memulai ulang. Saat export, Cancel tetap tersedia tetapi menunggu respons Premiere agar WAV tidak dihapus ketika masih ditulis. Setelah Premiere mengonfirmasi export selesai, WAV yang lolos validasi langsung dipakai tanpa penantian stabilitas tambahan. Jika file belum valid atau respons bridge tidak jelas, polling tetap dibatasi 5 detik dan dapat dibatalkan.
 
-Jika bridge export timeout sebelum Premiere mengonfirmasi penyelesaian, WAV sementara dipertahankan di folder `temp` agar tidak mengganggu export yang mungkin masih berjalan.
+Jika bridge export timeout sebelum Premiere mengonfirmasi penyelesaian, WAV sementara dipertahankan di folder `temp` agar tidak mengganggu export yang mungkin masih berjalan. Saat startup, file `*_audio.wav` di folder `temp` yang berumur lebih dari 24 jam dihapus otomatis.
 
 ## Konfigurasi
 
@@ -122,7 +122,6 @@ Data user disimpan di folder aplikasi berikut:
 %APPDATA%\SubtitlePilot\
 ├─ models\        # model ggml-*.bin
 ├─ temp\          # file WAV sementara
-├─ items\         # file pendukung Premiere
 └─ settings.json  # pengaturan panel
 ```
 
@@ -130,9 +129,9 @@ Settings dibaca ulang dari disk sebelum disimpan. Penulisan memakai `settings.js
 
 Jika aplikasi crash dan lock tertinggal, tutup semua panel SubtitlePilot/Premiere terlebih dahulu, lalu hapus `%APPDATA%\SubtitlePilot\settings.json.lock` sebelum membuka ulang panel. Jangan menghapus lock ketika ada panel yang masih menyimpan settings.
 
-Operasi model memakai `%APPDATA%\SubtitlePilot\models.lock` yang berada di luar folder `models`. Verifikasi model, download, transkripsi, dan penghapusan model memegang lock yang sama antar-context. Operasi lain ditolak dengan pesan `Model storage is busy`; coba lagi setelah pemilik lock selesai. Saat cancel, lock dipertahankan sampai file download ditutup atau proses Whisper benar-benar selesai.
+Operasi model memakai file lock `.subtitlepilot.lock` di dalam folder models. Verifikasi checksum, download, transkripsi, dan penghapusan model memegang lock yang sama antar-context; cek ukuran saat startup tidak memakai lock sehingga panel lain tetap bisa dibuka selama transkripsi panjang. Operasi lain ditolak dengan pesan `Model storage is busy`; coba lagi setelah pemilik lock selesai. Saat cancel, lock dipertahankan sampai file download ditutup atau proses Whisper benar-benar selesai.
 
-Lock model tidak dihapus otomatis setelah crash. Tutup semua panel SubtitlePilot/Premiere dan pastikan proses Whisper berhenti sebelum menghapus `models.lock` yang tertinggal. Jangan menghapus lock milik operasi yang masih berjalan.
+Lock berisi PID pemiliknya. Lock dari proses yang sudah mati (misalnya setelah crash) dibersihkan otomatis pada operasi berikutnya. Jangan menghapus lock milik operasi yang masih berjalan.
 
 ### Model Whisper
 
@@ -144,11 +143,13 @@ Lock model tidak dihapus otomatis setelah crash. Tutup semua panel SubtitlePilot
 | Medium | 1.5 GB | Akurat, lebih lambat |
 | Large | 3 GB | Paling akurat, paling berat |
 
-Model di-download dari Hugging Face. Pada instalasi baru, startup otomatis mengunduh model terpilih (default `Base`) dan panel baru dibuka setelah model siap; model tambahan dapat diunduh melalui dropdown. Startup hanya mengecek ukuran file; checksum penuh diverifikasi saat transkripsi dimulai. File model disimpan di `%APPDATA%\SubtitlePilot\models`.
+Model di-download dari Hugging Face. Pada instalasi baru, startup otomatis mengunduh model terpilih (default `Base`). Jika download startup gagal, panel tetap terbuka dan model dapat diunduh (dan dibatalkan) dari dropdown. Startup hanya mengecek ukuran file; checksum penuh diverifikasi saat transkripsi dimulai. File `.part` sisa download yang terputus dihapus sebelum download berikutnya. File model disimpan di `%APPDATA%\SubtitlePilot\models` secara default.
+
+Lokasi model bisa diganti di **Settings → Models Location** (**Change Location…**), dan dikembalikan dengan **Reset to Default**. Lokasi disimpan sebagai `modelsDir` di `settings.json`, dan panel lain yang terbuka mengikuti lokasi baru pada operasi model berikutnya. Saat lokasi diganti, model SubtitlePilot di folder lama **dihapus** (tidak dipindahkan) dan harus di-download ulang; panel menampilkan peringatan sebelum menghapus. Setting disimpan lebih dulu; jika gagal, tidak ada yang dihapus. Perubahan ditolak selama download atau transkripsi berjalan. Delete All Models dan pergantian lokasi hanya menghapus file model milik SubtitlePilot (`ggml-<model>.bin` beserta `.part`/`.old`-nya), sehingga model atau DLL tool lain di folder yang sama tetap aman.
 
 ## Runtime Whisper
 
-`setup.bat` membuat atau memperbarui runtime di `plugin/bin/`, memakai `plugin/bin.tmp` untuk ekstraksi sementara, lalu swap ke `plugin/bin/`.
+`setup.bat` membuat atau memperbarui runtime di `plugin/bin/`, memakai `plugin/bin.tmp` untuk ekstraksi sementara, lalu swap ke `plugin/bin/`. Checksum runtime yang terpasang dicatat di `plugin/bin/runtime.sha256`; setup di-skip hanya jika file runtime lengkap dan checksum itu cocok dengan `RUNTIME_SHA256`, selain itu runtime di-download ulang (seluruh isi `plugin/bin/` diganti).
 
 Runtime dianggap siap bila `plugin/bin/` berisi salah satu binary ini:
 
@@ -221,7 +222,7 @@ SubtitlePilot/
 ### Model download gagal
 
 - Cek koneksi internet.
-- Hapus file `.part` di `%APPDATA%\SubtitlePilot\models`.
+- File `.part` sisa download dihapus otomatis saat download diulang.
 - Coba ulang transkripsi.
 
 ### Caption tidak otomatis masuk timeline
@@ -235,11 +236,11 @@ Jika seluruh impor Premiere ikut berhenti setelah transkripsi, jangan jalankan T
 Jalankan regresi dan self-check tanpa dependency tambahan:
 
 ```bat
-node --test test/srt.test.js test/panel.test.js test/settings.test.js test/caption-import.test.js test/model-storage.test.js
+node --test test/srt.test.js test/panel.test.js test/settings.test.js test/caption-import.test.js test/model-storage.test.js test/premiere-range.test.js
 node test\self-check.js
 ```
 
-Regresi mencakup preservasi dialog dan format SRT, hitungan caption numerik dan file besar, lifecycle Cancel/export, reservasi output, perubahan Save SRT saat import, pemulihan model rusak, keyboard download, lock model antar-proses, serta penyimpanan settings antar-context. Self-check memvalidasi settings, atomic write, pembacaan context JSX, dan kelengkapan runtime. Pengujian panel memakai batas host terisolasi; export/import nyata tetap perlu dicek di Premiere.
+Regresi mencakup preservasi dialog dan format SRT, hitungan caption numerik dan file besar, lifecycle Cancel/export, reservasi output, perubahan Save SRT saat import, pembersihan bin sementara saat impor gagal, path dengan `%`, range In/Out dari string detik/ticks Premiere, pemulihan model rusak, keyboard download, lock model antar-proses (termasuk lock basi), lokasi model custom, serta penyimpanan settings antar-context. Self-check memvalidasi settings, atomic write, dan kelengkapan runtime. Pengujian panel memakai batas host terisolasi; export/import nyata tetap perlu dicek di Premiere.
 
 ## Catatan Teknis
 
