@@ -149,7 +149,11 @@ Lokasi model bisa diganti di **Settings → Models Location** (**Change Location
 
 ## Runtime Whisper
 
+Runtime dipin ke **whisper.cpp v1.9.5**, build resmi [b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454) untuk Windows x64 CUDA 12.4. Build b5454 berasal dari commit yang sama dengan tag stabil v1.9.5 (`d1be6fde11ac6e0407606b4e42fe72d34add8037`); checksum arsip dipin di `setup.bat`. Model GGML yang sudah diunduh tetap digunakan.
+
 `setup.bat` membuat atau memperbarui runtime di `plugin/bin/`, memakai `plugin/bin.tmp` untuk ekstraksi sementara, lalu swap ke `plugin/bin/`. Checksum runtime yang terpasang dicatat di `plugin/bin/runtime.sha256`; setup di-skip hanya jika file runtime lengkap dan checksum itu cocok dengan `RUNTIME_SHA256`, selain itu runtime di-download ulang (seluruh isi `plugin/bin/` diganti).
+
+Setup hanya mengekstrak `whisper-cli.exe`, DLL Whisper/ggml, semua varian backend CPU, dan dependensi CUDA yang diperlukan. Tool test, benchmark, server, stream, Parakeet, Llama, SDL2, dan nvBLAS tidak dipasang.
 
 Runtime dianggap siap bila `plugin/bin/` berisi salah satu binary ini:
 
@@ -162,7 +166,7 @@ Runtime juga wajib memiliki:
 - `whisper.dll`
 - `ggml.dll`
 - `ggml-base.dll`
-- `ggml-cpu.dll`
+- `ggml-cpu-x64.dll` (backend CPU dasar; DLL CPU khusus arsitektur juga disertakan)
 
 CUDA dianggap tersedia bila `plugin/bin/` memiliki `ggml-cuda.dll` beserta DLL CUDA pendukungnya. Jika tidak lengkap, plugin memakai mode CPU.
 

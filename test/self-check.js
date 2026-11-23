@@ -46,7 +46,7 @@ withTempDir((dir) => {
     "whisper.dll",
     "ggml.dll",
     "ggml-base.dll",
-    "ggml-cpu.dll",
+    "ggml-cpu-x64.dll",
   ]) {
     fs.writeFileSync(path.join(binDir, fileName), "runtime");
   }

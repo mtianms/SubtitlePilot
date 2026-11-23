@@ -6,9 +6,9 @@ if errorlevel 1 goto :directory_failed
 
 set "PLUGIN_DIR=%~dp0plugin"
 set "BIN_DIR=%PLUGIN_DIR%\bin"
-set "RUNTIME_URL=https://github.com/mtianms/mtianms.github.io/releases/download/dll/whisper-runtime-win-cuda.zip"
-rem Pin the published release asset; update this value only with a reviewed release.
-set "RUNTIME_SHA256=42fbf49b715c5dbb8939bc7eea1d10fa00f36c59ecbcf3b236c87fbb9c7870ff"
+set "RUNTIME_URL=https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-win-cuda-12.4.0-x64.zip"
+rem Official b5454 build shares the v1.9.5 release commit; pin its published SHA256.
+set "RUNTIME_SHA256=afef0b881c500958921c3f5523b50e59ee2ec9b6f5cbd25b324c51ed308a957a"
 set "ZIP_PATH=%~dp0runtime.zip"
 set "TEMP_DIR=%PLUGIN_DIR%\bin.tmp"
 set "BACKUP_DIR=%PLUGIN_DIR%\bin.old"
@@ -40,8 +40,8 @@ for %%A in ("%ZIP_PATH%") do if %%~zA LEQ 0 goto :download_failed
 call :verify_sha256 "%ZIP_PATH%" "%RUNTIME_SHA256%"
 if errorlevel 1 goto :checksum_failed
 
-echo Extracting runtime...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Force -LiteralPath $env:ZIP_PATH -DestinationPath $env:TEMP_DIR"
+echo Extracting plugin runtime...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead($env:ZIP_PATH); try { [IO.Directory]::CreateDirectory($env:TEMP_DIR) | Out-Null; foreach ($entry in $zip.Entries) { if ($entry.FullName -match '^Release/(whisper-cli\.exe|whisper\.dll|ggml\.dll|ggml-base\.dll|ggml-cpu-[a-z0-9]+\.dll|ggml-cuda\.dll|cublas64_12\.dll|cublasLt64_12\.dll|cudart64_12\.dll|nvrtc64_120_0\.dll|nvrtc-builtins64_124\.dll)$') { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $env:TEMP_DIR $entry.Name), $true) } } } finally { $zip.Dispose() }"
 if errorlevel 1 goto :extract_failed
 
 call :validate_runtime "%TEMP_DIR%"
@@ -118,9 +118,7 @@ exit /b 1
 
 :validate_runtime
 set "VALIDATE_DIR=%~1"
-if not exist "%VALIDATE_DIR%\whisper-cli.exe" if not exist "%VALIDATE_DIR%\main.exe" if not exist "%VALIDATE_DIR%\whisper.exe" exit /b 1
-if not exist "%VALIDATE_DIR%\whisper.dll" exit /b 1
-if not exist "%VALIDATE_DIR%\ggml.dll" exit /b 1
-if not exist "%VALIDATE_DIR%\ggml-base.dll" exit /b 1
-if not exist "%VALIDATE_DIR%\ggml-cpu.dll" exit /b 1
+for %%F in (whisper-cli.exe whisper.dll ggml.dll ggml-base.dll ggml-cpu-x64.dll ggml-cuda.dll cublas64_12.dll cublasLt64_12.dll cudart64_12.dll nvrtc64_120_0.dll nvrtc-builtins64_124.dll) do (
+    if not exist "%VALIDATE_DIR%\%%F" exit /b 1
+)
 exit /b 0

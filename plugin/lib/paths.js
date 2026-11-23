@@ -30,7 +30,7 @@ const WHISPER_BINARY_NAMES = IS_WINDOWS
   ? ["whisper-cli.exe", "main.exe", "whisper.exe"]
   : ["whisper-cli", "main", "whisper"];
 const REQUIRED_RUNTIME_FILES = IS_WINDOWS
-  ? ["whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll"]
+  ? ["whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-x64.dll"]
   : [];
 
 // ============================================================================
