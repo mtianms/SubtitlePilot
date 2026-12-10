@@ -1,6 +1,6 @@
 <div align="center">
   <h1>
-    <img src="./assets/logo.svg" width="36" height="36" alt="">
+    <img src="./assets/logo.svg" width="44" height="44" alt="">
     SubtitlePilot
   </h1>
 </div>
