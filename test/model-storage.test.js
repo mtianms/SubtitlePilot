@@ -57,10 +57,10 @@ function runScenario(scenario) {
       const api = require(path.join(libDir, "api"));
       const transcribe = require(path.join(libDir, "transcribe"));
       const downloader = require(path.join(libDir, "downloader"));
-      const options = { audioPath, outputPath, model: "tiny", maxWords: 0 };
-      const startTranscription = (onProgress) => {
+      const options = { audioPath, outputPath, model: "tiny" };
+      const startTranscription = (onProgress, transcribeOptions = options) => {
         const started = new Promise((resolve) => { onSpawn = resolve; });
-        const pending = api.transcribe(options, onProgress);
+        const pending = api.transcribe(transcribeOptions, onProgress);
         return { started, pending };
       };
       const contend = () => {
@@ -309,6 +309,33 @@ test("successful transcription counts numeric captions, empty output and oversiz
       assert.deepEqual(transcribe.getActiveJobs(), []);
       if (large) assert.equal(fs.readFileSync(outputPath, "utf8"), content);
     }
+  });
+});
+
+test("transcription normalizes before manual word wrapping and preserves Auto formatting", () => {
+  runScenario(async () => {
+    const whisperOutput = "1\n00:00:00,000 --> 00:00:04,000\nkata–sambung lagi";
+    let operation = startTranscription(null, { ...options, maxWordsPerLine: 1 });
+    await operation.started;
+    fs.writeFileSync(outputPath, whisperOutput);
+    proc.emit("close", 0);
+    const manual = await operation.pending;
+    assert.equal(manual.srtContent, [
+      "1\n00:00:00,000 --> 00:00:02,000\nkata\nsambung",
+      "2\n00:00:02,000 --> 00:00:04,000\nlagi",
+    ].join("\n\n"));
+    assert.deepEqual(fs.readFileSync(outputPath), Buffer.from(manual.srtContent, "utf8"));
+
+    operation = startTranscription(null, { ...options, maxWordsPerLine: 0 });
+    await operation.started;
+    fs.writeFileSync(outputPath, whisperOutput);
+    proc.emit("close", 0);
+    const automatic = await operation.pending;
+    assert.equal(
+      automatic.srtContent,
+      "1\n00:00:00,000 --> 00:00:04,000\nkata sambung lagi",
+    );
+    assert.deepEqual(fs.readFileSync(outputPath), Buffer.from(automatic.srtContent, "utf8"));
   });
 });
 

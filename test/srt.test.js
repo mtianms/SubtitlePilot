@@ -2,6 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
 const srt = require("../plugin/lib/srt");
 const { normalizeFormatterOptions } = require("../plugin/lib/utils");
 
@@ -32,9 +34,9 @@ test("layoutCaptions keeps a short segment as one caption", () => {
   assert.equal(srt.layoutCaptions(input), caption(1, "00:00:00,000", "00:00:02,000", "short caption"));
 });
 
-test("layoutCaptions re-cuts a long segment into two-line captions with time shared by length", () => {
+test("layoutCaptions re-cuts a long segment into two-line Auto captions with time shared by length", () => {
   const text = "Saya akan pergi ke pasar besok pagi bersama ibu, lalu kami membeli sayur segar dan buah untuk makan malam keluarga kami.";
-  const blocks = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:10,000", text), { maxChars: 42 }).split("\n\n");
+  const blocks = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:10,000", text)).split("\n\n");
   assert.equal(blocks.length, 2);
   for (const block of blocks) {
     const lines = textOf(block);
@@ -45,6 +47,15 @@ test("layoutCaptions re-cuts a long segment into two-line captions with time sha
   assert.match(blocks[0], /^1\n00:00:00,000 --> /);
   assert.match(blocks[1], / --> 00:00:10,000\n/);
   assert.match(textOf(blocks[0]).join(" "), /ibu,$/, "cuts after punctuation near the middle");
+});
+
+test("Auto prefers sentence endings over commas when line balance is close", () => {
+  const text = "aaa bbb ccc ddddddd, yes. ffff gggg hhhhhhhh";
+  const lines = textOf(srt.layoutCaptions(
+    caption(1, "00:00:00,000", "00:00:04,000", text),
+  ));
+  assert.deepEqual(lines, ["aaa bbb ccc ddddddd, yes.", "ffff gggg hhhhhhhh"]);
+  assert.equal(lines.join(" "), text);
 });
 
 test("layoutCaptions gives short captions 5/6 s, removes overlaps, and closes flicker gaps", () => {
@@ -64,11 +75,116 @@ test("layoutCaptions gives short captions 5/6 s, removes overlaps, and closes fl
   ].join("\n\n"));
 });
 
-test("layoutCaptions breaks scripts without spaces between characters", () => {
-  const result = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:03,000", "今日はとても良い天気ですね"), { maxChars: 20 });
+test("layoutCaptions wraps unspaced scripts in Auto without losing characters", () => {
+  const text = "今日はとても良い天気ですね明日も晴れます";
+  const result = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:03,000", text));
   const lines = textOf(result);
   assert.equal(lines.length, 2);
-  assert.equal(lines.join(""), "今日はとても良い天気ですね");
+  assert.equal(lines.join(""), text);
+});
+
+test("manual layout uses up to two lines of successive words and equal cue timing", () => {
+  const words = "satu dua tiga empat lima enam tujuh";
+  const input = caption(1, "00:00:00,000", "00:00:04,000", words);
+  const blocks = srt.layoutCaptions(input, { maxWordsPerLine: 2 }).split("\n\n");
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(blocks.map(textOf), [
+    ["satu dua", "tiga empat"],
+    ["lima enam", "tujuh"],
+  ]);
+  assert.match(blocks[0], /^1\n00:00:00,000 --> 00:00:02,000\n/);
+  assert.match(blocks[1], /^2\n00:00:02,000 --> 00:00:04,000\n/);
+
+  const automatic = srt.layoutCaptions(input).split("\n\n");
+  assert.equal(automatic.length, 1);
+  assert.deepEqual(textOf(automatic[0]), [words]);
+});
+
+test("manual layout keeps one word per line, every word, and positive contiguous cues", () => {
+  const words = ["satu", "dua", "tiga", "empat", "lima", "enam", "tujuh"];
+  const blocks = srt.layoutCaptions(
+    caption(1, "00:00:00,000", "00:00:01,000", words.join(" ")),
+    { maxWordsPerLine: 1 },
+  ).split("\n\n");
+  assert.equal(blocks.length, 4);
+  assert.deepEqual(blocks.flatMap(textOf), words);
+  let previousEnd = 0;
+  for (const block of blocks) {
+    const [, start, end] = block.match(/(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})/);
+    const startTime = srt.parseTime(start);
+    const endTime = srt.parseTime(end);
+    assert.equal(startTime, previousEnd);
+    assert.ok(endTime > startTime);
+    previousEnd = endTime;
+  }
+
+  assert.deepEqual(
+    textOf(srt.layoutCaptions(
+      caption(1, "00:00:00,000", "00:00:04,000", words.join(" ")),
+      { maxWordsPerLine: 12 },
+    )),
+    [words.join(" ")],
+  );
+});
+
+test("manual layout leaves long words intact", () => {
+  const word = "supercalifragilisticexpialidocious";
+  assert.deepEqual(
+    textOf(srt.layoutCaptions(
+      caption(1, "00:00:00,000", "00:00:02,000", word),
+      { maxWordsPerLine: 1 },
+    )),
+    [word],
+  );
+});
+
+test("manual layout segments unspaced words and falls back to Auto without Segmenter", () => {
+  const text = "今日は晴れです。";
+  const input = caption(1, "00:00:00,000", "00:00:04,000", text);
+  const manual = srt.layoutCaptions(input, { maxWordsPerLine: 1 });
+  const lines = manual.split("\n\n").flatMap(textOf);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+  assert.equal(lines.join(""), text);
+  assert.ok(lines.every((line) =>
+    Array.from(segmenter.segment(line)).filter((segment) => segment.isWordLike).length === 1,
+  ));
+
+  const isolatedModule = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/lib/srt"), "utf8"), {
+    module: isolatedModule,
+    exports: isolatedModule.exports,
+    require: (name) => name === "./utils" ? require("../plugin/lib/utils") : require(name),
+    Intl: { Segmenter: undefined },
+  });
+  assert.equal(
+    isolatedModule.exports.layoutCaptions(input, { maxWordsPerLine: 1 }),
+    srt.layoutCaptions(input),
+  );
+});
+
+test("manual layout uses Auto for source blocks without safe timing slots", () => {
+  const short = caption(1, "00:00:00,000", "00:00:00,001", "satu dua tiga empat");
+  assert.equal(
+    srt.layoutCaptions(short, { maxWordsPerLine: 1 }),
+    srt.layoutCaptions(short),
+  );
+  const sameStart = [
+    caption(1, "00:00:00,000", "00:00:04,000", "satu dua tiga empat"),
+    caption(2, "00:00:00,000", "00:00:04,000", "lima enam tujuh"),
+  ].join("\n\n");
+  assert.equal(
+    srt.layoutCaptions(sameStart, { maxWordsPerLine: 1 }),
+    srt.layoutCaptions(sameStart),
+  );
+});
+
+test("manual layout caps an overlapping block at the next later start", () => {
+  const input = [
+    caption(1, "00:00:00,000", "00:00:04,000", "satu dua tiga empat lima"),
+    caption(2, "00:00:02,000", "00:00:03,000", "enam"),
+  ].join("\n\n");
+  const blocks = srt.layoutCaptions(input, { maxWordsPerLine: 1 }).split("\n\n");
+  assert.equal(blocks[2].match(/--> (\d{2}:\d{2}:\d{2},\d{3})/)[1], "00:00:02,000");
 });
 
 test("normalizeSrtTextLines strips punctuation at word edges and splits dash-joined words", () => {

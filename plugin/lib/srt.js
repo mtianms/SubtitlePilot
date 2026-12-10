@@ -39,8 +39,8 @@ function formatTime(seconds) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
 }
 
-// Caption layout follows common broadcast guidance: about 42 characters per line, 2 lines,
-// at least 5/6 s on screen, and small gaps closed so captions do not flicker.
+// Auto wraps at about 42 characters per line; both modes keep two lines per caption.
+const AUTO_LINE_CHARS = 42;
 const MAX_LINES = 2;
 const MIN_CAPTION_SECONDS = 5 / 6;
 const CHAIN_GAP_SECONDS = 0.25;
@@ -48,7 +48,9 @@ const CHAIN_GAP_SECONDS = 0.25;
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 // shortcut: unspaced scripts get 40% of the Latin line length (CJK guides use ~13-16); tune per language if needed.
 const UNSPACED_LINE_FACTOR = 0.4;
-const BREAK_AFTER = /[.,;:!?…。，、！？]["'”’»)\]]*$/u;
+// Sentence endings outrank clause punctuation, but both remain soft break preferences.
+const SENTENCE_BREAK_AFTER = /[.!?…！？。]["'”’»)\]]*$/u;
+const CLAUSE_BREAK_AFTER = /[,;:，、]["'”’»)\]]*$/u;
 // Whisper invents subtitle credits over music and silence; real dialogue does not contain these.
 const CREDIT_HALLUCINATION = /amara\.org|subtitles by the amara/i;
 // Trained on YouTube, Whisper also ends transcripts with an outro nobody said, over trailing silence or music.
@@ -145,7 +147,7 @@ function tokenize(text) {
   return { units: text.split(/\s+/).filter(Boolean), separator: " " };
 }
 
-// Cuts `units` into `parts` groups of similar length, preferring cuts right after punctuation and
+// Cuts `units` into balanced groups, preferring sentence endings over clause punctuation and
 // avoiding groups longer than `maxLength` whenever another cut allows it.
 function splitBalanced(units, separator, parts, maxLength = Infinity) {
   if (parts <= 1 || units.length <= 1) return [units];
@@ -160,7 +162,12 @@ function splitBalanced(units, separator, parts, maxLength = Infinity) {
     let best = start;
     let bestScore = Infinity;
     for (let i = start; i < units.length - (parts - part); i++) {
-      const bonus = BREAK_AFTER.test(units[i]) ? (total / parts) * 0.5 : 0;
+      const weight = SENTENCE_BREAK_AFTER.test(units[i])
+        ? 0.6
+        : CLAUSE_BREAK_AFTER.test(units[i])
+          ? 0.3
+          : 0;
+      const bonus = (total / parts) * weight;
       const tail = part === parts - 1 ? overflow(total - prefix[i + 1]) : 0;
       const score = Math.abs(prefix[i + 1] - target) - bonus + overflow(prefix[i + 1] - prefix[start]) + tail;
       if (score < bestScore) {
@@ -176,39 +183,123 @@ function splitBalanced(units, separator, parts, maxLength = Infinity) {
 }
 
 /**
- * Re-cut Whisper segments into readable captions: at most `maxChars` per line and two lines per
- * caption, time shared by text length, at least 5/6 s each, no overlaps and no flicker gaps.
+ * Re-cut Whisper segments into two-line captions using automatic text wrapping or a maximum
+ * number of words per line.
  * @param {string} srtContent - SRT content
- * @param {object} [options] - { maxChars }
+ * @param {object} [options] - { maxWordsPerLine }
  * @returns {string} SRT content
  */
-function layoutCaptions(srtContent, { maxChars = 42 } = {}) {
+function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
   const blocks = parseSrtBlocks(srtContent)
     .filter((block) => block.endTime > block.startTime)
     .sort((a, b) => a.startTime - b.startTime);
   if (blocks.length === 0) return srtContent;
 
   const captions = [];
-  for (const block of blocks) {
-    const { units, separator } = tokenize(block.text);
-    const lineLimit = separator ? maxChars : Math.max(8, Math.round(maxChars * UNSPACED_LINE_FACTOR));
-    const textLength = units.join(separator).length;
-    const duration = block.endTime - block.startTime;
-    const wanted = Math.ceil(textLength / (lineLimit * MAX_LINES));
-    const affordable = Math.max(1, Math.floor(duration / MIN_CAPTION_SECONDS));
-    const groups = splitBalanced(units, separator, Math.min(wanted, affordable, units.length), lineLimit * MAX_LINES);
-    const lengths = groups.map((group) => group.join(separator).length);
-    const lengthSum = lengths.reduce((sum, length) => sum + length, 0) || 1;
-    let start = block.startTime;
-    groups.forEach((group, index) => {
-      const end = index === groups.length - 1
-        ? block.endTime
-        : start + duration * (lengths[index] / lengthSum);
-      const lineCount = Math.min(group.length, Math.ceil(lengths[index] / lineLimit));
-      const lines = splitBalanced(group, separator, lineCount, lineLimit).map((line) => line.join(separator));
+  let wordSegmenter;
+  let segmenterChecked = false;
+  for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+    const block = blocks[blockIndex];
+    const tokenized = tokenize(block.text);
+    let { units } = tokenized;
+    const { separator } = tokenized;
+    let automatic = maxWordsPerLine <= 0;
+    const nextBlock = blocks[blockIndex + 1];
+
+    if (
+      !automatic &&
+      ((nextBlock && nextBlock.startTime === block.startTime) ||
+        (blockIndex > 0 && blocks[blockIndex - 1].startTime === block.startTime))
+    ) {
+      automatic = true;
+    }
+
+    if (!automatic && !separator) {
+      if (!segmenterChecked) {
+        segmenterChecked = true;
+        if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+          wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+        }
+      }
+      if (!wordSegmenter) {
+        automatic = true;
+      } else {
+        const words = [];
+        let leading = "";
+        for (const item of wordSegmenter.segment(block.text)) {
+          if (item.isWordLike) {
+            words.push(leading + item.segment);
+            leading = "";
+          } else if (words.length) {
+            words[words.length - 1] += item.segment;
+          } else {
+            leading += item.segment;
+          }
+        }
+        if (words.length) {
+          units = words;
+        } else {
+          automatic = true;
+        }
+      }
+    }
+
+    const cueCount = automatic
+      ? 0
+      : Math.ceil(units.length / (2 * maxWordsPerLine));
+    const effectiveEnd = nextBlock &&
+      nextBlock.startTime > block.startTime &&
+      nextBlock.startTime < block.endTime
+      ? nextBlock.startTime
+      : block.endTime;
+    const span = effectiveEnd - block.startTime;
+    if (!automatic && span / cueCount < 0.002) automatic = true;
+
+    if (automatic) {
+      const lineLimit = separator
+        ? AUTO_LINE_CHARS
+        : Math.max(8, Math.round(AUTO_LINE_CHARS * UNSPACED_LINE_FACTOR));
+      const textLength = units.join(separator).length;
+      const duration = block.endTime - block.startTime;
+      const wanted = Math.ceil(textLength / (lineLimit * MAX_LINES));
+      const affordable = Math.max(1, Math.floor(duration / MIN_CAPTION_SECONDS));
+      const groups = splitBalanced(
+        units,
+        separator,
+        Math.min(wanted, affordable, units.length),
+        lineLimit * MAX_LINES,
+      );
+      const lengths = groups.map((group) => group.join(separator).length);
+      const lengthSum = lengths.reduce((sum, length) => sum + length, 0) || 1;
+      let start = block.startTime;
+      groups.forEach((group, index) => {
+        const end = index === groups.length - 1
+          ? block.endTime
+          : start + duration * (lengths[index] / lengthSum);
+        const lineCount = Math.min(group.length, Math.ceil(lengths[index] / lineLimit));
+        const lines = splitBalanced(group, separator, lineCount, lineLimit)
+          .map((line) => line.join(separator));
+        captions.push({ start, end, lines });
+        start = end;
+      });
+      continue;
+    }
+
+    for (let cueIndex = 0; cueIndex < cueCount; cueIndex++) {
+      const group = units.slice(
+        cueIndex * 2 * maxWordsPerLine,
+        (cueIndex + 1) * 2 * maxWordsPerLine,
+      );
+      const start = block.startTime + cueIndex * span / cueCount;
+      const end = cueIndex === cueCount - 1
+        ? effectiveEnd
+        : block.startTime + (cueIndex + 1) * span / cueCount;
+      const lines = [];
+      for (let wordIndex = 0; wordIndex < group.length; wordIndex += maxWordsPerLine) {
+        lines.push(group.slice(wordIndex, wordIndex + maxWordsPerLine).join(separator));
+      }
       captions.push({ start, end, lines });
-      start = end;
-    });
+    }
   }
 
   for (let i = 0; i < captions.length; i++) {

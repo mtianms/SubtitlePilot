@@ -184,10 +184,12 @@ function validateTranscribeOptions(options) {
   }
 
   if (
-    options.maxChars !== undefined &&
-    (!Number.isInteger(options.maxChars) || options.maxChars < 20 || options.maxChars > 60)
+    options.maxWordsPerLine !== undefined &&
+    (!Number.isInteger(options.maxWordsPerLine) ||
+      options.maxWordsPerLine < 0 ||
+      options.maxWordsPerLine > 12)
   ) {
-    errors.push("maxChars must be an integer between 20 and 60");
+    errors.push("maxWordsPerLine must be an integer between 0 and 12");
   }
 
   if (
@@ -249,13 +251,14 @@ function validateSettings(settings) {
     manualDevice: { type: "boolean" },
     saveSrt: { type: "boolean" },
     useInOutRange: { type: "boolean" },
-    maxChars: { type: "number", integer: true, min: 20, max: 60 },
+    maxWordsPerLine: { type: "number", integer: true, min: 0, max: 12 },
     vocabulary: { type: "string", maxLength: MAX_PROMPT_LENGTH },
     formatterOptions: { type: "object" },
     modelsDir: { type: "string", absolutePath: true }, // "" = default folder
   };
 
   for (const [key, value] of Object.entries(settings)) {
+    if (key === "maxChars") continue;
     const schema = settingsSchema[key];
 
     if (!schema) {

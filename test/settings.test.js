@@ -153,15 +153,20 @@ test("a failed atomic write closes and removes only its owned lock", () => {
 test("malformed and invalid existing settings survive failed saves", () => {
   runScenario(() => {
     const api = newApi();
-    for (const original of ['{"maxChars":', "null", "[]", '{"maxChars":"invalid","keep":"value"}']) {
+    for (const original of ['{"maxWordsPerLine":', "null", "[]", '{"maxWordsPerLine":"invalid","keep":"value"}']) {
       fs.writeFileSync(settingsPath, original);
       assert.deepEqual(api.saveSettings({ saveSrt: false }), { success: false });
       assert.equal(fs.readFileSync(settingsPath, "utf8"), original);
       assert.equal(fs.existsSync(lockPath), false);
     }
-    seed({ maxChars: 30 });
-    assert.deepEqual(api.saveSettings({ saveSrt: false }), { success: true });
-    assert.deepEqual(read(), { maxChars: 30, saveSrt: false });
+    seed({ maxChars: 30, saveSrt: true });
+    const legacy = fs.readFileSync(settingsPath, "utf8");
+    assert.deepEqual(api.getSettings(), { saveSrt: true });
+    assert.equal(fs.readFileSync(settingsPath, "utf8"), legacy);
+    assert.deepEqual(api.saveSettings({ maxWordsPerLine: 3 }), { success: true });
+    assert.deepEqual(read(), { saveSrt: true, maxWordsPerLine: 3 });
+    assert.deepEqual(newApi().saveSettings({ maxWordsPerLine: 0 }), { success: true });
+    assert.deepEqual(newApi().getSettings(), { saveSrt: true, maxWordsPerLine: 0 });
   });
 });
 

@@ -1,271 +1,151 @@
-# SubtitlePilot
+<p align="center">
+  <img src="./assets/logo.svg" width="96" alt="">
+</p>
 
-Panel Adobe Premiere Pro untuk membuat subtitle otomatis dari sequence aktif memakai Whisper.cpp lokal.
+<h1 align="center">SubtitlePilot</h1>
 
-SubtitlePilot mengekspor audio ke WAV, menjalankan Whisper.cpp tanpa server HTTP, membuat file SRT, lalu mencoba mengimpor subtitle ke timeline Premiere Pro.
+<p align="center">
+  <strong>Turn spoken audio into captions without leaving Premiere Pro.</strong><br>
+  SubtitlePilot runs whisper.cpp on your computer. Your audio stays on your machine.
+</p>
 
-## Quick Start
+<p align="center">
+  <a href="#compatibility">Compatibility</a> ·
+  <a href="#install-on-windows">Install</a> ·
+  <a href="#create-your-first-captions">Create captions</a> ·
+  <a href="#find-your-srt-file">Find your SRT</a> ·
+  <a href="#choose-a-whisper-model">Choose a model</a> ·
+  <a href="#troubleshooting">Get help</a>
+</p>
 
-1. Siapkan runtime Whisper untuk development dari root project:
+<p align="center">
+  <img src="./assets/preview.png" width="388" alt="SubtitlePilot panel with model and language selectors, subtitle formatting controls, and a Transcribe Sequence button">
+</p>
 
-   ```bat
-   setup.bat
-   ```
+## Compatibility
 
-2. Salin isi folder `plugin` ke folder CEP extension:
+- **Operating system:** Windows on an Intel or AMD 64-bit processor (x64). The included installer doesn’t target Windows on ARM, macOS, or Linux.
+- **Premiere Pro:** Version 2022 or later, with support for CEP 11 or newer. SubtitlePilot is a CEP extension, not a UXP plugin.
+- **Graphics:** A dedicated GPU isn’t required. For faster transcription on an NVIDIA GPU, use a driver that supports CUDA 12.4.
 
-   ```text
-   %APPDATA%\Adobe\CEP\extensions\com.mtianms.subtitlepilot
-   ```
+An internet connection is needed to download the runtime and a Whisper model. Once both are ready, you can transcribe offline.
 
-3. Aktifkan unsigned CEP extension bila panel belum muncul:
+## Install on Windows
 
-   ```bat
-   reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\Software\Adobe\CSXS.13 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\Software\Adobe\CSXS.14 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\Software\Adobe\CSXS.15 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   ```
+1. Run [setup.bat](setup.bat) from your SubtitlePilot folder. Wait for `Installation complete.` or `Runtime already installed.` before continuing.
+2. Open File Explorer, paste `%APPDATA%\Adobe\CEP\extensions` into the address bar, and create a folder named `com.mtianms.subtitlepilot`. If the `extensions` folder doesn’t exist, create it first.
+3. Copy everything **inside** `plugin` into `com.mtianms.subtitlepilot`. The copied `CSXS` folder should sit directly inside the new folder, not inside another `plugin` folder.
+4. Restart Premiere Pro and open **Window → Extensions → SubtitlePilot**.
 
-4. Restart Premiere Pro.
-5. Buka panel:
+<details>
+<summary>SubtitlePilot isn’t listed under Extensions</summary>
 
-   ```text
-   Window > Extensions > SubtitlePilot
-   ```
+First, check that `CSXS\manifest.xml` is in the installed extension folder. If it is, Premiere may be blocking the unsigned panel. In Command Prompt, run the line that matches your Premiere installation’s CEP version, then restart Premiere. Only enable this setting if you trust the unsigned extensions you’ve installed.
 
-6. Buka project dan sequence, klik `Transcribe Sequence`.
+```bat
+reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
+reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
+reg add HKCU\Software\Adobe\CSXS.13 /v PlayerDebugMode /t REG_SZ /d 1 /f
+reg add HKCU\Software\Adobe\CSXS.14 /v PlayerDebugMode /t REG_SZ /d 1 /f
+reg add HKCU\Software\Adobe\CSXS.15 /v PlayerDebugMode /t REG_SZ /d 1 /f
+```
 
-## Kebutuhan
+</details>
 
-| Kebutuhan | Catatan |
+## Create your first captions
+
+1. **Save your Premiere project** and open the sequence you want to caption. Check that its name appears at the top of the SubtitlePilot panel.
+2. **Start with Base and Auto Detect.** If the panel shows **Download Base**, click it and wait for the model to finish downloading.
+3. Click **Transcribe Sequence**. SubtitlePilot exports the audio, transcribes it on your computer, and tries to add a caption track to your timeline.
+4. **Review the captions in Premiere**, especially names, timing, and the last line. SubtitlePilot removes common closing phrases such as “Thanks for watching” when they’re the final caption, even if they were spoken. Add them back if needed.
+
+| If you want to… | Use this control |
 | --- | --- |
-| Windows | Target utama extension |
-| Adobe Premiere Pro | 2022 atau lebih baru |
-| CEP runtime | Node.js enabled |
-| Internet | Diperlukan saat download model pertama kali |
-| NVIDIA GPU | Opsional, untuk mode CUDA |
+| Caption just one part of the sequence | Set In and Out points in Premiere, then turn on **Use In/Out**. Leave it off to caption the whole sequence. |
+| Set the spoken language yourself | Change **Language** from **Auto Detect** to the language spoken in the clip. |
+| Change how the captions read | Open **Subtitle Format**. Leave **Words/line** on **Auto** for automatic wrapping, or choose a word limit. You can also adjust punctuation and sentence capitalization. |
+| Help Whisper recognize names or jargon | Enter a short list in **Vocabulary**, up to 400 characters. |
+| Keep a separate subtitle file | Check **Keep SRT file** before you start. |
 
-## Fitur
+The status above the main button shows progress or tells you what went wrong. You can select **Cancel**; if Premiere is still exporting audio, the panel waits for the export to finish before cleaning up.
 
-- Transkripsi lokal lewat Whisper.cpp; tidak perlu server HTTP.
-- Pilihan model Whisper: Tiny, Base, Small, Medium, Large.
-- Deteksi bahasa otomatis atau pilih bahasa manual.
-- Mode CUDA bila NVIDIA GPU dan runtime CUDA tersedia.
-- Fallback CPU bila GPU tidak tersedia atau dipilih manual.
-- Formatting subtitle:
-  - caption dipotong ulang dari segmen Whisper: maksimal `Chars/line` karakter per baris (default 42, 20–60) dan 2 baris per caption, waktu dibagi sesuai panjang teks, minimal 5/6 detik per caption, tanpa overlap, dan jeda di bawah 0,25 detik ditutup agar tidak berkedip,
-  - hapus tanda baca hanya di tepi kata; tanda di dalam angka dan kata tetap (`2,5%`, `10:30`, `anak-anak`, `don't`), tanda pisah (– —) diganti spasi,
-  - trim spasi,
-  - kapitalisasi awal kalimat (hanya caption yang memang memulai kalimat),
-  - hapus kapitalisasi huruf pertama tiap kalimat tanpa mengubah kapitalisasi kata lain; `I` bahasa Inggris tidak diubah.
-- `Vocabulary`: nama, brand, atau istilah yang ejaannya diutamakan Whisper (dikirim sebagai `--prompt`, maksimal 400 karakter).
-- Caption halusinasi Whisper dibuang: kredit subtitle (misalnya "Subtitles by the Amara.org community") di mana pun; caption apa pun yang audionya hening (level 50 ms tertinggi di bawah −45 dBFS, jendela diperlebar 0,5 detik di kedua sisi); dan penutup yang tidak diucapkan (misalnya "Terima kasih telah menonton", "Thanks for watching") bila muncul sebagai caption terakhir. Penutup yang benar-benar diucapkan di akhir video ikut terhapus; tambahkan manual bila perlu. Dengan `Auto Detect`, bahasa yang terdeteksi ditampilkan di notifikasi hasil.
-- Simpan file SRT opsional.
-- Auto-import SRT ke timeline Premiere Pro bila API caption tersedia.
-- Manajemen model: lihat ukuran model, hapus model tertentu, hapus semua model.
-- Penghapusan model diblokir selama persiapan, export, transkripsi, dan import caption.
-- Diagnostics untuk cek binary, CUDA, folder data, model, dan bridge JSX.
-- Logging normal dan verbose untuk debugging.
+## Find your SRT file
 
-## Cara Pakai
-
-1. Buka project Premiere Pro.
-2. Save project terlebih dahulu.
-3. Buka sequence yang ingin dibuat subtitle.
-4. Buka panel `SubtitlePilot`.
-5. Pilih model Whisper.
-6. Pilih bahasa atau biarkan `Auto Detect`.
-7. Atur format subtitle bila perlu.
-8. Klik `Transcribe Sequence`.
-9. Jika model belum tersedia, tombol utama berubah menjadi `Download <Model> (<ukuran>)` (ikon unduh di dropdown model juga bisa dipakai). Tombol `Cancel` membatalkan unduhan. Hasil akhir transkripsi (range, GPU/CPU, durasi, tombol `Show SRT`), kegagalan beserta langkah perbaikannya, dan pembatalan tampil di notifikasi di atas tombol; notifikasi bisa ditutup dengan `×`.
-10. Pilih `Use In/Out` bila hanya ingin memproses range In/Out. Baris di atas tombol menampilkan sequence aktif dan range yang akan diproses (misalnya `Main · In/Out 1:00–1:30 (0:30)` atau `Full sequence 12:34, no In/Out set`); baris ini diperbarui saat panel kembali difokuskan.
-11. Klik `Transcribe Sequence`, lalu tunggu export audio, transkripsi, dan import caption.
-
-Output SRT disimpan di folder project Premiere:
+With **Keep SRT file** enabled, open the `SubtitlePilot` folder next to your saved `.prproj` file:
 
 ```text
 <Project Folder>\SubtitlePilot\<SequenceName>_1.srt
-<Project Folder>\SubtitlePilot\<SequenceName>_2.srt
-...
 ```
 
-Nama output dipesan dengan file pendamping `<SequenceName>_<N>.srt.lock` sampai transkripsi, import, dan cleanup selesai. Context panel lain melewati nama yang sudah dipakai atau dipesan, sehingga hasil tidak saling menimpa. Setelah crash, reservasi lama tetap dilewati; hapus hanya file `.srt.lock` yang tertinggal setelah semua panel ditutup dan proses Whisper berhenti, bukan file `.srt` hasil transkripsi.
+New exports use the next available number instead of overwriting existing files. If you transcribe the same sequence again during the same panel session, or if it already has a saved SRT, SubtitlePilot asks before adding another caption track.
 
-Jika sequence yang sama sudah pernah ditranskripsi (ada `<SequenceName>_<N>.srt` atau sudah diproses di sesi panel ini), panel meminta konfirmasi sebelum menambah caption track baru.
+> [!TIP]
+> **No captions on the timeline?** If automatic import fails, SubtitlePilot saves the SRT in the project’s `SubtitlePilot` folder even when **Keep SRT file** is off. In Premiere, use **File → Import** to open the SRT, then drag it from the **Project** panel to the timeline. Check that the captions line up with the audio.
 
-Jika `Keep SRT file` dimatikan, SRT ditulis ke folder `temp` plugin (`%APPDATA%\SubtitlePilot\temp`), bukan ke folder project, lalu diimpor ke bin sementara khusus. Setelah caption masuk timeline, bin sementara dihapus; keberhasilannya dicek langsung di project (tidak bergantung pada nilai balik `deleteBin`). File di `temp` dihapus otomatis setelah 7 hari, sehingga masih bisa di-relink bila Premiere memintanya. Jika caption tidak masuk timeline (impor gagal atau hanya masuk bin), SRT disalin ke `<Project Folder>\SubtitlePilot\` agar bisa diimpor manual. Impor SRT memakai timeout panjang yang sama dengan export.
+## Choose a Whisper model
 
-Opsi job (format, `Use In/Out`, `Keep SRT file`, device) dikunci selama export, transkripsi, dan download agar job yang berjalan memakai nilai yang sama dari awal sampai akhir.
+**Base** is the default and a good place to start. Try **Small** if Base misses too many words, or **Tiny** if speed matters more than accuracy.
 
-Hanya satu operasi Transcribe berjalan dalam satu panel. Setelah menekan Cancel saat persiapan, tunggu operasi lama selesai sebelum memulai ulang. Saat export, Cancel tetap tersedia tetapi menunggu respons Premiere agar WAV tidak dihapus ketika masih ditulis. Setelah Premiere mengonfirmasi export selesai, WAV yang lolos validasi langsung dipakai tanpa penantian stabilitas tambahan. Jika file belum valid atau respons bridge tidak jelas, polling tetap dibatasi 5 detik dan dapat dibatalkan.
-
-Jika bridge export timeout sebelum Premiere mengonfirmasi penyelesaian, WAV sementara dipertahankan di folder `temp` agar tidak mengganggu export yang mungkin masih berjalan. Saat startup, file `*_audio.wav` di folder `temp` yang berumur lebih dari 24 jam dihapus otomatis.
-
-## Konfigurasi
-
-### Settings panel
-
-Buka tombol Settings di kanan atas panel.
-
-| Pengaturan | Fungsi |
-| --- | --- |
-| Storage Management | Hapus model yang sudah di-download |
-| Diagnostics | Cek folder, binary, CUDA, GPU, model, dan JSX bridge |
-| Manual Device Selection | Paksa GPU atau CPU |
-| Use Sequence In/Out | Gunakan marker In/Out sequence bila terdeteksi; jika mati, proses full sequence |
-| Verbose Logging | Tampilkan log teknis detail |
-| System Logs | Lihat proses dan error |
-
-### Data user
-
-Data user disimpan di folder aplikasi berikut:
-
-```text
-%APPDATA%\SubtitlePilot\
-├─ models\        # model ggml-*.bin
-├─ temp\          # file WAV sementara
-└─ settings.json  # pengaturan panel
-```
-
-Settings dibaca ulang dari disk sebelum disimpan. Penulisan memakai `settings.json.lock` agar dua context tidak saling menimpa perubahan. Jika lock sedang dipakai, penyimpanan ditolak dan panel menampilkan error; ubah kembali pengaturan setelah penulisan lain selesai.
-
-Jika aplikasi crash dan lock tertinggal, tutup semua panel SubtitlePilot/Premiere terlebih dahulu, lalu hapus `%APPDATA%\SubtitlePilot\settings.json.lock` sebelum membuka ulang panel. Jangan menghapus lock ketika ada panel yang masih menyimpan settings.
-
-Operasi model memakai file lock `.subtitlepilot.lock` di dalam folder models. Verifikasi checksum, download, transkripsi, dan penghapusan model memegang lock yang sama antar-context; cek ukuran saat startup tidak memakai lock sehingga panel lain tetap bisa dibuka selama transkripsi panjang. Operasi lain ditolak dengan pesan `Model storage is busy`; coba lagi setelah pemilik lock selesai. Saat cancel, lock dipertahankan sampai file download ditutup atau proses Whisper benar-benar selesai.
-
-Lock berisi PID pemiliknya. Lock dari proses yang sudah mati (misalnya setelah crash) dibersihkan otomatis pada operasi berikutnya. Jangan menghapus lock milik operasi yang masih berjalan.
-
-### Model Whisper
-
-| Model | Ukuran | Catatan |
+| Model | Download size | When to try it |
 | --- | ---: | --- |
-| Tiny | 75 MB | Paling cepat, akurasi terbatas |
-| Base | 142 MB | Seimbang untuk kecepatan dan akurasi |
-| Small | 466 MB | Lebih akurat, masih cukup cepat |
-| Medium | 1.5 GB | Akurat, lebih lambat |
-| Large | 3 GB | Paling akurat, paling berat |
+| Tiny | 75 MB | Fast draft on a slower computer |
+| Base | 142 MB | Everyday editing |
+| Small | 466 MB | Better accuracy without a large download |
+| Medium | 1.5 GB | When accuracy matters more than speed |
+| Large | 3 GB | When you can spare more time and memory |
 
-Model di-download dari Hugging Face. Startup tidak mengunduh model otomatis: jika model terpilih (default `Base`) belum ada, tombol utama menjadi `Download <Model>`, dan unduhan bisa dibatalkan dengan `Cancel`. Startup hanya mengecek ukuran file; checksum penuh diverifikasi saat transkripsi dimulai. Download yang terputus dilanjutkan dari `ggml-<model>.bin.part` dengan HTTP Range; checksum tetap diverifikasi atas seluruh file. File model disimpan di `%APPDATA%\SubtitlePilot\models` secara default.
+Models download from Hugging Face when you choose **Download**. The panel doesn’t download them automatically. Once your model is ready, you can transcribe offline.
 
-Lokasi model bisa diganti di **Settings → Models Location** (**Change Location…**), dan dikembalikan dengan **Reset to Default**. Lokasi disimpan sebagai `modelsDir` di `settings.json`, dan panel lain yang terbuka mengikuti lokasi baru pada operasi model berikutnya. Saat lokasi diganti, model SubtitlePilot yang sudah selesai diunduh **dipindahkan** ke folder baru (antar-drive: disalin lalu dihapus dari folder lama); file `.part`/`.old` dibuang. Model yang gagal dipindah tetap di folder lama dan disebutkan di pesan hasil. Setting disimpan lebih dulu; jika gagal, tidak ada yang dipindah. Perubahan ditolak selama download atau transkripsi berjalan. Delete All Models dan pergantian lokasi hanya menyentuh file model milik SubtitlePilot (`ggml-<model>.bin` beserta `.part`/`.old`-nya), sehingga model atau DLL tool lain di folder yang sama tetap aman.
-
-Jika folder model yang tersimpan tidak bisa diakses saat panel dibuka (misalnya drive eksternal dicabut), panel memakai folder default dan menampilkan peringatan. **Reset to Default** tetap aktif untuk menyimpan folder default secara permanen, atau colokkan drive lalu buka ulang panel.
-
-## Runtime Whisper
-
-Runtime dipin ke **whisper.cpp v1.9.5**, build resmi [b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454) untuk Windows x64 CUDA 12.4. Build b5454 berasal dari commit yang sama dengan tag stabil v1.9.5 (`d1be6fde11ac6e0407606b4e42fe72d34add8037`); checksum arsip dipin di `setup.bat`. Model GGML yang sudah diunduh tetap digunakan.
-
-`setup.bat` membuat atau memperbarui runtime di `plugin/bin/`, memakai `plugin/bin.tmp` untuk ekstraksi sementara, lalu swap ke `plugin/bin/`. Checksum runtime yang terpasang dicatat di `plugin/bin/runtime.sha256`; setup di-skip hanya jika file runtime lengkap dan checksum itu cocok dengan `RUNTIME_SHA256`, selain itu runtime di-download ulang (seluruh isi `plugin/bin/` diganti).
-
-Setup hanya mengekstrak `whisper-cli.exe`, DLL Whisper/ggml, semua varian backend CPU, dan dependensi CUDA yang diperlukan. Tool test, benchmark, server, stream, Parakeet, Llama, SDL2, dan nvBLAS tidak dipasang.
-
-Runtime dianggap siap bila `plugin/bin/` berisi salah satu binary ini:
-
-- `whisper-cli.exe`
-- `main.exe`
-- `whisper.exe`
-
-Runtime juga wajib memiliki:
-
-- `whisper.dll`
-- `ggml.dll`
-- `ggml-base.dll`
-- `ggml-cpu-x64.dll` (backend CPU dasar; DLL CPU khusus arsitektur juga disertakan)
-
-CUDA dianggap tersedia bila `plugin/bin/` memiliki `ggml-cuda.dll` beserta DLL CUDA pendukungnya. Jika tidak lengkap, plugin memakai mode CPU.
-
-## Struktur Project
-
-```text
-SubtitlePilot/
-├─ plugin/                    # Root extension CEP; folder ini yang disalin ke Adobe
-│  ├─ CSXS/manifest.xml       # Manifest CEP extension
-│  ├─ client/                 # HTML, CSS, browser/CEP JavaScript, dan asset UI
-│  │  ├─ index.html
-│  │  ├─ css/style.css
-│  │  ├─ js/main.js
-│  │  ├─ js/CSInterface.js
-│  │  └─ assets/AudioWav.epr  # Preset export audio WAV
-│  ├─ host/jsx/premiere.jsx   # ExtendScript bridge untuk Premiere Pro
-│  ├─ lib/                    # Direct API dan runner Whisper.cpp
-│  └─ bin/                    # Runtime Whisper/CUDA
-├─ setup.bat                  # Setup runtime development ke plugin/bin/
-├─ test/self-check.js         # Self-check ringan untuk helper inti
-└─ docs/audit-fix-plan.md     # Catatan audit dan rencana perbaikan
-```
+Models are stored in `%APPDATA%\SubtitlePilot\models` by default. To free space, open the gear icon and go to **Storage Management**. To move completed downloads to another drive, use **Settings → Models Location → Change Location…**. If that drive is disconnected when the panel opens, SubtitlePilot warns you and uses the default folder.
 
 ## Troubleshooting
 
-### Panel tidak muncul di Premiere Pro
+| What you see | What to try |
+| --- | --- |
+| SubtitlePilot isn’t in the Extensions menu | Follow the missing-panel steps under [Install on Windows](#install-on-windows). |
+| **No active sequence** or a bridge error | Open the sequence in the Timeline and click inside it. If the bridge error persists, recopy the contents of `plugin` and restart Premiere. |
+| **Whisper binary not found** | Run `setup.bat` again, then make sure `bin` and its DLLs were copied into the installed extension. |
+| The model won’t download | Check your connection and choose **Download** again. Interrupted downloads can resume; **Cancel** discards the partial file. |
+| The GPU isn’t detected | Update your NVIDIA driver or select CPU under **Settings → Manual Device Selection**. If the GPU runs out of memory, SubtitlePilot tries once more on the CPU. |
+| **Model storage is busy** | Wait for the download, transcription, or model operation in another panel to finish, then try again. |
+| The panel reports an error you can’t identify | Open **Settings → Diagnostics** to check the installation, or **System Logs** to see what failed. |
 
-- Pastikan folder extension ada di folder CEP extensions.
-- Pastikan `plugin/CSXS/manifest.xml` ada.
-- Aktifkan `PlayerDebugMode` Registry.
-- Restart Premiere Pro.
+> [!WARNING]
+> If Premiere stops importing **all media** after a transcription, don’t start another run. Save your project if you can, restart Premiere, and try importing a file without using SubtitlePilot. A timeout in the panel doesn’t stop a script still running in Premiere.
 
-### Status panel `Error`
+<details>
+<summary>Temporary files and crash recovery</summary>
 
-- Buka Settings > Diagnostics.
-- Pastikan `plugin/lib/api.js` bisa dimuat.
-- Pastikan path extension tidak rusak.
+- When **Keep SRT file** is off and the import succeeds, the SRT stays in `%APPDATA%\SubtitlePilot\temp` for up to seven days so Premiere can relink it if needed.
+- If the panel times out while waiting for Premiere to export audio, it leaves the WAV in `temp` rather than deleting a file Premiere may still be writing. WAV exports older than 24 hours are cleaned up when the panel starts.
+- If a crash leaves an `.srt.lock` or `settings.json.lock` file behind, close all SubtitlePilot panels and Premiere and make sure Whisper has stopped before removing the stale lock. Don’t delete an `.srt` file. Stale locks for model storage are cleared automatically when their owning process is no longer running.
 
-### `Premiere bridge failed while reading the active sequence`
-
-- Pastikan sequence aktif di panel Timeline.
-- Salin versi terbaru isi folder `plugin/` ke folder CEP extension, lalu restart Premiere Pro.
-
-### `Whisper binary not found`
-
-- Jalankan `setup.bat` dari root project.
-- Pastikan folder `plugin/bin/` berisi `whisper-cli.exe`, `main.exe`, atau `whisper.exe`.
-- Pastikan DLL runtime wajib ada di `plugin/bin/`.
-
-### GPU tidak terdeteksi
-
-- Pastikan NVIDIA driver terpasang.
-- Pastikan `nvidia-smi` bisa jalan dari Command Prompt.
-- Pastikan `plugin/bin/ggml-cuda.dll` ada.
-- Jika masih gagal, pakai CPU mode.
-
-### Model download gagal
-
-- Cek koneksi internet.
-- Download yang terputus karena jaringan dilanjutkan otomatis dari file `.part` (sampai 4 percobaan). Jika tetap gagal, `.part` disimpan dan download berikutnya melanjutkannya; Cancel membuang `.part`.
-- Coba download lagi dari tombol utama.
-
-### GPU kehabisan memori
-
-Jika Whisper gagal karena VRAM tidak cukup, transkripsi otomatis diulang sekali dengan CPU memakai audio yang sama. Pilih model lebih kecil bila ingin tetap di GPU.
-
-### Caption tidak otomatis masuk timeline
-
-SubtitlePilot tetap membuat file SRT. Import manual lewat Premiere Pro bila auto-import gagal.
-
-Jika seluruh impor Premiere ikut berhenti setelah transkripsi, jangan jalankan Transcribe lagi. Simpan project jika memungkinkan, tutup dan buka ulang Premiere, lalu uji impor biasa tanpa menjalankan panel. Timeout bridge tidak membatalkan skrip Premiere yang masih berjalan. Penghapusan bin dibatasi pada bin sementara yang dibuat untuk impor tersebut; penyebab gangguan host tetap perlu dikonfirmasi di Premiere.
+</details>
 
 ## Development
 
-Jalankan regresi dan self-check tanpa dependency tambahan:
+<details>
+<summary>Project layout, runtime, and checks</summary>
+
+| Path | Purpose |
+| --- | --- |
+| [`plugin/CSXS/manifest.xml`](plugin/CSXS/manifest.xml) | CEP extension manifest |
+| [`plugin/client/`](plugin/client/) | Panel UI and the WAV export preset |
+| [`plugin/host/jsx/premiere.jsx`](plugin/host/jsx/premiere.jsx) | Bridge for Premiere sequence, export, and import operations |
+| [`plugin/lib/`](plugin/lib/) | Local Whisper runner, model management, and SRT formatting |
+| [`test/`](test/) | Regression tests and runtime self-check |
+
+`setup.bat` checks the archive checksum before installing whisper.cpp v1.9.5 ([build b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454), Windows x64 with CUDA 12.4) in `plugin/bin/`. A runtime update replaces that directory but keeps downloaded models. The panel exports a 48 kHz mono WAV and calls the Whisper CLI directly through Node.js; it doesn’t run an HTTP server.
+
+From the repository root, run the checks in Command Prompt with Node.js installed:
 
 ```bat
-node --test test/srt.test.js test/panel.test.js test/settings.test.js test/caption-import.test.js test/model-storage.test.js test/premiere-range.test.js
+node --test test/srt.test.js test/panel.test.js test/settings.test.js ^
+  test/caption-import.test.js test/model-storage.test.js ^
+  test/premiere-range.test.js test/audio-levels.test.js
 node test\self-check.js
 ```
 
-Regresi mencakup preservasi dialog dan format SRT, hitungan caption numerik dan file besar, lifecycle Cancel/export, reservasi output, perubahan Save SRT saat import, pembersihan bin sementara saat impor gagal, path dengan `%`, range In/Out dari string detik/ticks Premiere, pemulihan model rusak, keyboard download, lock model antar-proses (termasuk lock basi), lokasi model custom, serta penyimpanan settings antar-context. Self-check memvalidasi settings, atomic write, dan kelengkapan runtime. Pengujian panel memakai batas host terisolasi; export/import nyata tetap perlu dicek di Premiere.
+The automated tests don’t run Premiere Pro. Check actual audio export and caption import in the host when changing either workflow.
 
-## Catatan Teknis
-
-- Panel memakai Direct API lewat Node.js di CEP, bukan server lokal.
-- Audio diekspor sebagai WAV mono 48 kHz memakai preset `plugin/client/assets/AudioWav.epr`. Ini menghindari downsampling ke 16 kHz di Premiere untuk sequence 48 kHz; runtime Whisper bawaan membaca dan meresample WAV tersebut. File sementara sekitar tiga kali ukuran preset 16 kHz sebelumnya.
-- Export memakai `exportAsMediaDirect`: panel baru menerima hasil saat panggilan host kembali. Jeda pada dialog Encoding Premiere di 0% belum dapat diatribusikan dari log awal/akhir saja. Optimasi penyerahan WAV menghilangkan penantian panel 750 ms setelah export selesai, bukan waktu encoding Premiere.
-- Pengukuran export nyata pada sequence 48 kHz berdurasi 1137,3 detik: preset 16 kHz membutuhkan 34,899 detik, preset 48 kHz membutuhkan 31,251 detik (sekitar 10,5% lebih cepat). Ini pengukuran satu project, bukan jaminan percepatan atau perbaikan semua kasus Encoding 0%. In/Out, isi timeline, dan opsi Save SRT tidak diubah.
-- Whisper berjalan lewat `child_process.spawn` dari `plugin/lib/transcribe.js`.
-- Helper SRT aktif dan pengujiannya memakai `plugin/lib/srt.js`. Pemrosesan mempertahankan kalimat mirip dan pengulangan pada waktu berbeda; hanya caption dengan teks dan rentang waktu identik yang dihapus. Heuristik penghapusan echo berbasis kemiripan teks tidak dipakai.
-- Cancel menghentikan proses transkripsi dan download aktif. Pembatalan export menunggu respons Premiere sebelum menghentikan polling file dan membersihkan WAV.
-
-## Lisensi
-
-Belum ada lisensi di repository ini.
+</details>

@@ -153,10 +153,10 @@
   <div id="app-shell" class="app-shell hidden" aria-hidden="true">
     <div id="app-header" class="header-wrapper">
     <div class="header">
-      <div class="header-left">
-        <h1>SubtitlePilot</h1>
-        <span>by <b>MTIANMS</b></span>
-      </div>
+      <h1 class="header-brand">
+        <img src="assets/logo.svg" width="26" height="26" alt="" />
+        SubtitlePilot
+      </h1>
       <div class="header-right">
         <button type="button" id="status-btn" class="status-wrapper" title="Plugin status: open diagnostics">
           <span id="server-indicator" class="indicator loading"></span>
@@ -173,6 +173,15 @@
     <div class="container">
     <!-- Transcribe -->
     <div id="transcribe-tab" class="main-view">
+      <section class="sequence-context control-group" aria-label="Active sequence">
+        <h2 id="sequence-name" class="sequence-name">Checking Premiere…</h2>
+        <div id="sequence-info" class="sequence-info" aria-live="polite"></div>
+        <label class="panel-check">
+          <input type="checkbox" id="use-in-out-toggle" checked />
+          Use In/Out
+        </label>
+      </section>
+      <div class="transcribe-fields">
       <div class="control-group">
         <label id="model-label">Model</label>
         <div class="custom-dropdown" id="model-dropdown">
@@ -441,22 +450,19 @@
         </div>
         <input type="hidden" id="language-select" value="auto" />
       </div>
-
-      <div class="control-group">
-        <label for="vocabulary-input">Vocabulary</label>
-        <input type="text" id="vocabulary-input" class="text-input" maxlength="400" autocomplete="off"
-          placeholder="Names, brands, terms (optional)"
-          title="Whisper prefers these spellings for names and terms it hears." />
       </div>
 
-      <div class="control-group">
-        <label id="subtitle-format-label">Subtitle Format</label>
+      <details class="format-section control-group">
+        <summary>
+          <strong>Subtitle Format</strong>
+          <span id="format-summary" class="disclosure-note">Auto wrap · Remove punctuation · Original case</span>
+        </summary>
         <div class="formatter-panel">
           <div class="formatter-slider-row">
-            <label for="max-chars-slider" class="mini-label">Chars/line</label>
-            <input type="range" id="max-chars-slider" class="slider-input" min="20" max="60" value="42"
-              title="Maximum characters per caption line. Captions use up to two lines." />
-            <span id="max-chars-value" class="slider-value">42</span>
+            <label for="max-words-per-line-slider" class="mini-label">Words/line</label>
+            <input type="range" id="max-words-per-line-slider" class="slider-input" min="0" max="12" step="1" value="0"
+              aria-valuetext="Auto" title="Maximum words per caption line. Auto wraps by text length. Captions use up to two lines." />
+            <span id="max-words-per-line-value" class="slider-value">Auto</span>
           </div>
 
           <div class="formatter-mini-grid">
@@ -483,39 +489,27 @@
             </div>
           </div>
         </div>
-      </div>
+      </details>
 
-      <div class="toggle-row">
-        <div class="toggle-group">
-          <label class="toggle-label">
-            <input type="checkbox" id="use-in-out-toggle" checked />
-            <span class="toggle-slider"></span>
-            <span class="toggle-text">
-              <strong>Use In/Out</strong>
-            </span>
-          </label>
-        </div>
-
-        <div class="toggle-group">
-          <label class="toggle-label"
-            title="Keep the SRT file in the project folder under SubtitlePilot. When off, it is removed after the captions are added to the timeline.">
-            <input type="checkbox" id="save-srt-toggle" checked />
-            <span class="toggle-slider"></span>
-            <span class="toggle-text">
-              <strong>Keep SRT file</strong>
-            </span>
-          </label>
-        </div>
-      </div>
+      <details class="vocabulary-section control-group">
+        <summary><strong>Vocabulary</strong> <span id="vocabulary-summary" class="disclosure-note">Optional</span></summary>
+        <input type="text" id="vocabulary-input" class="text-input" maxlength="400" autocomplete="off"
+          aria-label="Vocabulary" placeholder="Names, brands, terms (optional)"
+          title="Whisper prefers these spellings for names and terms it hears." />
+      </details>
       <!-- Result notice, progress, and actions -->
       <footer id="transcribe-footer" class="transcribe-button-container" aria-label="Transcription actions">
         <progress id="progress-bar" class="progress-bar hidden" max="100" value="0" aria-hidden="true"></progress>
-        <div id="sequence-info" class="sequence-info hidden"></div>
         <div id="panel-notice" class="panel-notice is-empty" role="status" aria-live="polite" aria-atomic="true">
           <span id="panel-notice-text" class="panel-notice-text"></span>
           <button type="button" id="panel-notice-action" class="secondary-btn small-btn hidden"></button>
           <button type="button" id="panel-notice-close" class="close-btn notice-close hidden" aria-label="Dismiss message">&times;</button>
         </div>
+        <label class="panel-check footer-output"
+          title="Keep the SRT file in the project folder under SubtitlePilot. When off, it is removed after the captions are added to the timeline.">
+          <input type="checkbox" id="save-srt-toggle" checked />
+          Keep SRT file
+        </label>
         <div class="footer-actions">
           <button type="button" id="transcribe-btn" class="transcribe-btn" disabled>
             <span class="btn-text">Transcribe Sequence</span>

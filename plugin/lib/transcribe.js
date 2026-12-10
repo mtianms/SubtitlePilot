@@ -173,7 +173,7 @@ async function prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, o
  * @param {string} [options.model='base'] - Whisper model to use
  * @param {string} [options.language='auto'] - Language code or 'auto'
  * @param {boolean} [options.useGpu=true] - Whether to use GPU if available
- * @param {number} [options.maxChars=42] - Maximum characters per caption line
+ * @param {number} [options.maxWordsPerLine=0] - 0 for automatic wrapping; otherwise words per line
  * @param {string} [options.prompt] - Names and terms Whisper should spell this way
  * @param {number} [options.maxSubtitleEndTime] - Maximum valid subtitle end time in seconds
  * @param {function} onProgress - Progress callback (percent, message)
@@ -201,7 +201,7 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     model = "base",
     language = "auto",
     useGpu = true,
-    maxChars = 42,
+    maxWordsPerLine = 0,
     prompt = "",
     formatterOptions = {},
     maxSubtitleEndTime = null,
@@ -562,18 +562,26 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       const originalSrtContent = srtContent;
       let shouldWriteSrt = false;
 
-      // Captions are re-cut from Whisper segments, kept inside the exported range, then formatted.
-      // Dedupe runs first so formatting cannot make different dialogue look identical.
+      // Manual wrapping counts the text users see; Auto keeps the existing layout-then-format order.
       try {
         srtContent = removeDuplicateCaptions(srtContent);
         srtContent = removeHallucinations(srtContent, await findSilentCaptions(audioPath, srtContent));
-        srtContent = layoutCaptions(srtContent, { maxChars });
+        if (maxWordsPerLine > 0) {
+          srtContent = normalizeSrtTextLines(srtContent, formatter);
+        }
+        srtContent = layoutCaptions(srtContent, { maxWordsPerLine });
         if (effectiveMaxSubtitleEndTime && effectiveMaxSubtitleEndTime > 0) {
           srtContent = trimSrtToMaxEndTime(srtContent, effectiveMaxSubtitleEndTime);
         }
-        srtContent = normalizeSrtTextLines(srtContent, formatter);
+        if (maxWordsPerLine === 0) {
+          srtContent = normalizeSrtTextLines(srtContent, formatter);
+        }
         shouldWriteSrt = true;
-        logger.debug(`Captions laid out at ${maxChars} characters per line`);
+        logger.debug(
+          maxWordsPerLine === 0
+            ? "Captions laid out with automatic wrapping"
+            : `Captions laid out at up to ${maxWordsPerLine} words per line`,
+        );
       } catch (layoutErr) {
         logger.warn(`Caption post-processing failed; keeping Whisper output: ${layoutErr.message}`);
         srtContent = originalSrtContent;

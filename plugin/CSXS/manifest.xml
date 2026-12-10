@@ -54,10 +54,10 @@
                         </MaxSize>
                     </Geometry>
                     <Icons>
-                        <Icon Type="Normal">./client/assets/icon.png</Icon>
-                        <Icon Type="RollOver">./client/assets/icon.png</Icon>
-                        <Icon Type="DarkNormal">./client/assets/icon.png</Icon>
-                        <Icon Type="DarkRollOver">./client/assets/icon.png</Icon>
+                        <Icon Type="Normal">./client/assets/logo.png</Icon>
+                        <Icon Type="RollOver">./client/assets/logo.png</Icon>
+                        <Icon Type="DarkNormal">./client/assets/logo.png</Icon>
+                        <Icon Type="DarkRollOver">./client/assets/logo.png</Icon>
                     </Icons>
                 </UI>
             </DispatchInfo>

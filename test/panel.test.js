@@ -25,6 +25,7 @@ function element() {
     style: {},
     children: [],
     textContent: "",
+    attributes: {},
     classList: {
       add: (...names) => names.forEach((name) => classes.add(name)),
       remove: (...names) => names.forEach((name) => classes.delete(name)),
@@ -36,7 +37,7 @@ function element() {
     },
     querySelector: () => null,
     querySelectorAll: () => [],
-    setAttribute() {},
+    setAttribute(name, value) { this.attributes[name] = String(value); },
     addEventListener(type, handler) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(handler);
@@ -86,6 +87,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     console: { debug() {}, log() {}, warn() {}, error() {} },
     document: {
       readyState: "loading",
+      documentElement: element(),
       addEventListener() {},
       getElementById(id) {
         if (id === "device-selector") return null;
@@ -96,6 +98,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
       createDocumentFragment: element,
       createTextNode: (text) => ({ textContent: text }),
     },
+    window: { addEventListener() {}, scrollBy() {} },
     setTimeout(fn, delay) {
       const id = ++nextTimer;
       timers.set(id, { fn, at: now + delay });
@@ -108,7 +111,8 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   const exposed = `globalThis.panel = {
     state, elements, startTranscription, cancelTranscription, handleExportResult,
     exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
-    initDropdownKeyboard,
+    initDropdownKeyboard, loadSettings, initEventListeners,
+    renderSequenceInfo,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
     setConfirmation(fn) { showConfirmDialog = fn; }
@@ -120,6 +124,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   });
   return {
     ...panel,
+    document: context.document,
     advance(milliseconds) {
       const endTime = now + milliseconds;
       while (true) {
@@ -134,15 +139,132 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   };
 }
 
+test("Words/line loads the saved value and immediately persists Auto", () => {
+  let settings = {
+    maxWordsPerLine: 3, vocabulary: "SubtitlePilot",
+    formatterOptions: { removePunctuation: false, capitalizeSentences: true },
+  };
+  const saved = [];
+  const panel = loadPanel({
+    getSettings: () => settings,
+    saveSettings: (value) => { saved.push(value); return { success: true }; },
+  });
+  panel.initEventListeners();
+  panel.loadSettings();
+
+  const slider = panel.elements.maxWordsPerLineSlider;
+  const readout = panel.elements.maxWordsPerLineValue;
+  assert.equal(String(slider.value), "3");
+  assert.equal(readout.textContent, "3");
+  assert.equal(slider.attributes["aria-valuetext"], "3 words per line");
+  assert.equal(panel.elements.formatSummary.textContent, "Max 3 words/line · Keep punctuation · Capitalize");
+  assert.equal(panel.elements.vocabularySummary.textContent, "Custom terms");
+
+  slider.value = "0";
+  slider.dispatchEvent({ type: "input" });
+  assert.equal(readout.textContent, "Auto");
+  assert.equal(slider.attributes["aria-valuetext"], "Auto");
+  assert.equal(panel.elements.formatSummary.textContent, "Auto wrap · Keep punctuation · Capitalize");
+  slider.dispatchEvent({ type: "change" });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].maxWordsPerLine, 0);
+  assert.equal(typeof saved[0].maxWordsPerLine, "number");
+
+  panel.elements.formatterCapitalizeToggle.checked = false;
+  panel.elements.formatterRemoveCapitalizationToggle.checked = true;
+  panel.elements.formatterRemoveCapitalizationToggle.dispatchEvent({ type: "change" });
+  assert.equal(panel.elements.formatSummary.textContent, "Auto wrap · Keep punctuation · Lowercase");
+
+  panel.elements.vocabularyInput.value = " ";
+  panel.elements.vocabularyInput.dispatchEvent({ type: "input" });
+  assert.equal(panel.elements.vocabularySummary.textContent, "Optional");
+
+  settings = { maxChars: 30 };
+  panel.loadSettings();
+  assert.equal(String(slider.value), "0");
+  assert.equal(readout.textContent, "Auto");
+});
+
 const sequence = {
   success: true, sequenceName: "Main", sequenceId: "sequence-1",
   projectPath: "C:/Project/demo.prproj", range: {},
 };
 
+test("sequence card shows the actual export scope and replaces stale details when unavailable", () => {
+  const panel = loadPanel();
+  panel.initEventListeners();
+  panel.state.useInOutRange = true;
+  const { sequenceName, sequenceInfo, useInOutToggle } = panel.elements;
+  panel.renderSequenceInfo({
+    ...sequence,
+    range: { hasInOut: true, inPointSeconds: 60, outPointSeconds: 90, durationSeconds: 30, fullDurationSeconds: 120 },
+  });
+  assert.equal(sequenceName.textContent, "Main");
+  assert.equal(sequenceInfo.textContent, "In/Out 1:00–1:30 (0:30)");
+
+  useInOutToggle.checked = false;
+  useInOutToggle.dispatchEvent({ type: "change" });
+  assert.equal(sequenceInfo.textContent, "Full sequence 2:00");
+
+  panel.renderSequenceInfo({ ...sequence, projectPath: "" });
+  assert.equal(sequenceInfo.textContent, "Save the project before transcribing.");
+  assert.equal(sequenceInfo.classList.contains("warning"), true);
+  panel.renderSequenceInfo({ success: false });
+  assert.equal(sequenceName.textContent, "No active sequence");
+  assert.equal(sequenceInfo.textContent, "Open one in the Timeline.");
+  panel.renderSequenceInfo({ success: false, error: true });
+  assert.equal(sequenceName.textContent, "Sequence unavailable");
+});
+
 async function flush() {
   await Promise.resolve();
   await Promise.resolve();
 }
+
+test("the visible panel follows sequence and In/Out changes without needing focus", async () => {
+  const panel = loadPanel();
+  panel.initEventListeners();
+  panel.state.useInOutRange = true;
+  let context = {
+    ...sequence,
+    range: { hasInOut: true, inPointSeconds: 5, outPointSeconds: 15, durationSeconds: 10, fullDurationSeconds: 60 },
+  };
+  let reads = 0;
+  panel.setSequenceReader(async () => { reads++; return context; });
+  const { sequenceName, sequenceInfo } = panel.elements;
+  const tick = async () => { panel.advance(1000); await flush(); };
+
+  await tick();
+  assert.equal(sequenceName.textContent, "Main");
+  assert.equal(sequenceInfo.textContent, "In/Out 0:05–0:15 (0:10)");
+  context = { ...context, range: { ...context.range, outPointSeconds: 20, durationSeconds: 15 } };
+  await tick();
+  assert.equal(sequenceInfo.textContent, "In/Out 0:05–0:20 (0:15)");
+
+  context = { ...sequence, sequenceName: "Cut 2" };
+  panel.state.operationInProgress = true;
+  await tick();
+  panel.state.operationInProgress = false;
+  panel.document.hidden = true;
+  await tick();
+  assert.equal(reads, 2);
+  assert.equal(sequenceName.textContent, "Main");
+  panel.document.hidden = false;
+  await tick();
+  assert.equal(sequenceName.textContent, "Cut 2");
+  assert.equal(sequenceInfo.textContent, "Full sequence, no In/Out set");
+
+  const pending = deferred();
+  panel.setSequenceReader(() => { reads++; return pending.promise; });
+  await tick();
+  panel.document.documentElement.dispatchEvent({ type: "mouseenter" });
+  await tick();
+  assert.equal(reads, 4, "a slow host read must not be queued twice");
+  panel.state.operationInProgress = true;
+  pending.resolve({ ...sequence, sequenceName: "Stale poll" });
+  await flush();
+  assert.equal(sequenceName.textContent, "Cut 2");
+});
 
 test("preparation owns the operation until cancellation unwinds; retry cannot revive it", async () => {
   const panel = loadPanel();

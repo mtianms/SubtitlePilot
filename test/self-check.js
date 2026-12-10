@@ -15,19 +15,44 @@ function withTempDir(fn) {
   }
 }
 
-const settings = utils.validateSettings({ model: "base", maxChars: 42, badModel: true, device: "gpu" });
+const settings = utils.validateSettings({
+  model: "base",
+  maxChars: 42,
+  maxWordsPerLine: 0,
+  badModel: true,
+  device: "gpu",
+});
 assert.equal(settings.valid, true);
 assert.equal(settings.sanitized.model, "base");
-assert.equal(settings.sanitized.maxChars, 42);
+assert.equal(settings.sanitized.maxWordsPerLine, 0);
+assert.equal("maxChars" in settings.sanitized, false);
 assert.equal(settings.sanitized.badModel, true);
 assert.equal(settings.sanitized.device, "gpu");
 assert.equal(utils.validateSettings({ useInOutRange: false }).sanitized.useInOutRange, false);
 
-const invalid = utils.validateSettings({ model: "nope", maxChars: 99, device: "quantum" });
-assert.equal(invalid.valid, false);
-assert.equal("model" in invalid.sanitized, false);
-assert.equal("maxChars" in invalid.sanitized, false);
-assert.equal("device" in invalid.sanitized, false);
+const transcriptionOptions = { audioPath: __filename, outputPath: "captions.srt" };
+assert.equal(utils.validateSettings({}).valid, true);
+assert.equal(utils.validateTranscribeOptions(transcriptionOptions).valid, true);
+for (const value of [0, 1, 12]) {
+  assert.equal(utils.validateSettings({ maxWordsPerLine: value }).valid, true);
+  assert.equal(
+    utils.validateTranscribeOptions({ ...transcriptionOptions, maxWordsPerLine: value }).valid,
+    true,
+  );
+}
+for (const value of [-1, 13, 2.5, "3", null]) {
+  const invalidSettings = utils.validateSettings({ maxWordsPerLine: value });
+  assert.equal(invalidSettings.valid, false);
+  assert.equal("maxWordsPerLine" in invalidSettings.sanitized, false);
+  const invalidTranscription = utils.validateTranscribeOptions({
+    ...transcriptionOptions,
+    maxWordsPerLine: value,
+  });
+  assert.equal(invalidTranscription.valid, false);
+  assert.ok(invalidTranscription.errors.includes(
+    "maxWordsPerLine must be an integer between 0 and 12",
+  ));
+}
 
 withTempDir((dir) => {
   const file = path.join(dir, "settings.json");

@@ -215,14 +215,17 @@
     panelNoticeAction: document.getElementById("panel-notice-action"),
     appHeader: document.getElementById("app-header"),
     transcribeFooter: document.getElementById("transcribe-footer"),
+    sequenceName: document.getElementById("sequence-name"),
     sequenceInfo: document.getElementById("sequence-info"),
     panelNoticeClose: document.getElementById("panel-notice-close"),
 
     // Log
     logContainer: document.getElementById("log-container"),
-    maxCharsSlider: document.getElementById("max-chars-slider"),
-    maxCharsValue: document.getElementById("max-chars-value"),
+    maxWordsPerLineSlider: document.getElementById("max-words-per-line-slider"),
+    maxWordsPerLineValue: document.getElementById("max-words-per-line-value"),
     vocabularyInput: document.getElementById("vocabulary-input"),
+    formatSummary: document.getElementById("format-summary"),
+    vocabularySummary: document.getElementById("vocabulary-summary"),
     clearLogBtn: document.getElementById("clear-log-btn"),
   };
 
@@ -460,13 +463,32 @@
       elements.formatterCaseOriginal.checked =
         !safeOptions.capitalizeSentences && !safeOptions.removeCapitalization;
     }
+    renderFormatSummary();
   }
 
-  function setMaxCharsUI(value) {
-    const chars = Number.isInteger(value) && value >= 20 && value <= 60 ? value : 42;
-    elements.maxCharsSlider.value = chars;
-    elements.maxCharsValue.textContent = String(chars);
-    elements.maxCharsSlider.setAttribute("aria-valuetext", `${chars} characters per line`);
+  function setMaxWordsPerLineUI(value) {
+    const words = Number.isInteger(value) && value >= 0 && value <= 12 ? value : 0;
+    elements.maxWordsPerLineSlider.value = words;
+    elements.maxWordsPerLineValue.textContent = words === 0 ? "Auto" : String(words);
+    elements.maxWordsPerLineSlider.setAttribute(
+      "aria-valuetext",
+      words === 0 ? "Auto" : `${words} ${words === 1 ? "word" : "words"} per line`,
+    );
+    renderFormatSummary();
+  }
+
+  function renderFormatSummary() {
+    const words = Number(elements.maxWordsPerLineSlider.value);
+    const { removePunctuation, capitalizeSentences, removeCapitalization } = state.formatterOptions;
+    elements.formatSummary.textContent = [
+      words ? `Max ${words} words/line` : "Auto wrap",
+      removePunctuation ? "Remove punctuation" : "Keep punctuation",
+      capitalizeSentences ? "Capitalize" : removeCapitalization ? "Lowercase" : "Original case",
+    ].join(" · ");
+  }
+
+  function renderVocabularySummary() {
+    elements.vocabularySummary.textContent = elements.vocabularyInput.value.trim() ? "Custom terms" : "Optional";
   }
 
   function toJsxString(value) {
@@ -1282,7 +1304,7 @@
       elements.formatterCaseOriginal,
       elements.formatterCapitalizeToggle,
       elements.formatterRemoveCapitalizationToggle,
-      elements.maxCharsSlider,
+      elements.maxWordsPerLineSlider,
       elements.vocabularyInput,
       elements.useInOutToggle,
       elements.saveSrtToggle,
@@ -1664,32 +1686,41 @@
 
   function renderSequenceInfo(context) {
     state.lastSequenceContext = context;
-    if (!elements.sequenceInfo || !context) return;
-    let text;
-    let warning = true;
-    if (context.error) text = "Could not read the active sequence from Premiere.";
-    else if (!context.success || !context.sequenceName) text = "No active sequence. Open one in the Timeline.";
-    else if (!context.projectPath) text = `${context.sequenceName}: save the project before transcribing.`;
-    else {
-      text = `${context.sequenceName} · ${describeRange(context.range)}`;
-      warning = false;
-    }
-    elements.sequenceInfo.textContent = text;
+    if (!context) return;
+    const name = context.success && !context.error && context.sequenceName;
+    const title = name || (context.error ? "Sequence unavailable" : "No active sequence");
+    if (elements.sequenceName.textContent !== title) elements.sequenceName.textContent = title;
+    const warning = !name || !context.projectPath;
+    const text = context.error ? "Could not read the active sequence from Premiere."
+      : !name ? "Open one in the Timeline."
+      : !context.projectPath ? "Save the project before transcribing."
+      : describeRange(context.range);
+    if (elements.sequenceInfo.textContent !== text) elements.sequenceInfo.textContent = text;
     elements.sequenceInfo.classList.toggle("warning", warning);
-    elements.sequenceInfo.classList.remove("hidden");
   }
 
   let sequenceInfoPending = false;
 
-  // Premiere sends CEP panels no sequence-change event, so this runs when the user returns to the panel.
+  // shortcut: CEP has no reliable In/Out change notification; poll until the host exposes one.
+  async function pollSequenceInfo() {
+    await refreshSequenceInfo();
+    setTimeout(pollSequenceInfo, 1000);
+  }
+
   async function refreshSequenceInfo() {
-    if (sequenceInfoPending || !state.apiReady || !state.startupReady || state.operationInProgress) return;
+    if (sequenceInfoPending || document.hidden || !state.apiReady || !state.startupReady || state.operationInProgress) return;
+    const previousContext = state.lastSequenceContext;
     sequenceInfoPending = true;
     try {
-      renderSequenceInfo(await getActiveSequenceContext());
+      const context = await getActiveSequenceContext();
+      if (!state.operationInProgress && state.lastSequenceContext === previousContext) {
+        renderSequenceInfo(context);
+      }
     } catch (error) {
-      logVerbose(`Sequence info unavailable: ${error.message}`);
-      renderSequenceInfo({ success: false, error: true });
+      if (!state.operationInProgress && state.lastSequenceContext === previousContext && !previousContext?.error) {
+        logVerbose(`Sequence info unavailable: ${error.message}`);
+        renderSequenceInfo({ success: false, error: true });
+      }
     } finally {
       sequenceInfoPending = false;
     }
@@ -2011,7 +2042,7 @@
           // 'auto' means let the system decide (prefer GPU if available)
           // 'gpu' means force GPU, 'cpu' means force CPU
           useGpu: getEffectiveDevice() !== "cpu",
-          maxChars: parseInt(elements.maxCharsSlider.value, 10),
+          maxWordsPerLine: Number(elements.maxWordsPerLineSlider.value),
           prompt: String((elements.vocabularyInput && elements.vocabularyInput.value) || "").trim(),
           formatterOptions: getFormatterOptionsFromUI(),
           maxSubtitleEndTime: Number.isFinite(
@@ -3074,7 +3105,7 @@
     }
     if (elements.useInOutToggle) {
       elements.useInOutToggle.addEventListener("change", (e) => {
-      state.useInOutRange = e.target.checked;
+        state.useInOutRange = e.target.checked;
         saveSetting("useInOutRange", state.useInOutRange);
         renderSequenceInfo(state.lastSequenceContext);
       });
@@ -3088,6 +3119,7 @@
       if (!control) return;
       control.addEventListener("change", () => {
         state.formatterOptions = getFormatterOptionsFromUI();
+        renderFormatSummary();
         saveSetting("formatterOptions", state.formatterOptions);
       });
     });
@@ -3095,18 +3127,21 @@
     // Initialize all custom dropdowns (Model, Language, Device)
     initAllDropdowns();
 
-    // Characters per line (debounced save to reduce disk writes)
-    if (elements.maxCharsSlider) {
-      const debouncedSaveMaxChars = debounce((val) => saveSetting("maxChars", val), 300);
-      elements.maxCharsSlider.addEventListener("input", (e) => {
-        const val = parseInt(e.target.value, 10);
-        setMaxCharsUI(val);
-        debouncedSaveMaxChars(val);
+    // Words per line: update while dragging, persist only on the committed native change.
+    if (elements.maxWordsPerLineSlider) {
+      elements.maxWordsPerLineSlider.addEventListener("input", (e) => {
+        setMaxWordsPerLineUI(Number(e.target.value));
+      });
+      elements.maxWordsPerLineSlider.addEventListener("change", (e) => {
+        saveSetting("maxWordsPerLine", Number(e.target.value));
       });
     }
     if (elements.vocabularyInput) {
       const debouncedSaveVocabulary = debounce((val) => saveSetting("vocabulary", val), 500);
-      elements.vocabularyInput.addEventListener("input", (e) => debouncedSaveVocabulary(e.target.value));
+      elements.vocabularyInput.addEventListener("input", (e) => {
+        renderVocabularySummary();
+        debouncedSaveVocabulary(e.target.value);
+      });
     }
 
     // Transcription
@@ -3127,6 +3162,7 @@
     });
     window.addEventListener("focus", refreshSequenceInfo);
     document.documentElement.addEventListener("mouseenter", refreshSequenceInfo);
+    setTimeout(pollSequenceInfo, 1000);
 
     // Keep keyboard focus clear of the sticky header and footer at small panel sizes.
     document.addEventListener("focusin", (event) => {
@@ -3293,11 +3329,10 @@
         }
       }
       applyFormatterOptionsToUI(settings.formatterOptions || state.formatterOptions);
-      if (settings.maxChars !== undefined) {
-        setMaxCharsUI(Number(settings.maxChars));
-      }
+      setMaxWordsPerLineUI(settings.maxWordsPerLine);
       if (typeof settings.vocabulary === "string" && elements.vocabularyInput) {
         elements.vocabularyInput.value = settings.vocabulary;
+        renderVocabularySummary();
       }
       state.settingsLoaded = true;
       logVerbose("Settings loaded");
