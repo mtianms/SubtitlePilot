@@ -28,9 +28,13 @@
 - **Premiere Pro:** Version 2022 or later, with support for CEP 11 or newer. SubtitlePilot is a CEP extension, not a UXP plugin.
 - **Graphics:** A dedicated GPU isn’t required. For faster transcription on an NVIDIA GPU, use a driver that supports CUDA 12.4.
 
-An internet connection is needed to download the runtime and a Whisper model. Once both are ready, you can transcribe offline.
+The ZXP includes the Whisper runtime. An internet connection is still needed to download a Whisper model before you can transcribe offline.
 
 ## Install on Windows
+
+If you have a `SubtitlePilot-<version>-win-x64.zxp` file, install it with a CEP-compatible ZXP installer. Restart Premiere Pro and open **Window → Extensions → SubtitlePilot**. Skip `setup.bat`; the runtime is already bundled.
+
+For a manual install from source:
 
 1. Run [setup.bat](setup.bat) from your SubtitlePilot folder. Wait for `Installation complete.` or `Runtime already installed.` before continuing.
 2. Open File Explorer, paste `%APPDATA%\Adobe\CEP\extensions` into the address bar, and create a folder named `com.mtianms.subtitlepilot`. If the `extensions` folder doesn’t exist, create it first.
@@ -123,6 +127,10 @@ Models are stored in `%APPDATA%\SubtitlePilot\models` by default. To free space,
 </details>
 
 ## Development
+
+### Build the ZXP on GitHub
+
+In the GitHub repository, open **Actions → Bundle ZXP → Run workflow**. When the run completes, download **SubtitlePilot-ZXP-win-x64** under **Artifacts** and extract the `.zxp` from the ZIP. The artifact is available for seven days. Each build uses a new self-signed certificate; no repository secrets are required.
 
 <details>
 <summary>Project layout, runtime, and checks</summary>

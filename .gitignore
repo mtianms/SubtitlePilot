@@ -2,6 +2,7 @@ bin/
 bin.tmp/
 bin.old/
 runtime.zip
+/dist/*.zxp
 *.part
 *.tmp
 *.log
