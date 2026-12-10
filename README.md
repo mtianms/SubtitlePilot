@@ -32,29 +32,12 @@ The ZXP includes the Whisper runtime. An internet connection is still needed to 
 
 ## Install on Windows
 
-If you have a `SubtitlePilot-<version>-win-x64.zxp` file, install it with a CEP-compatible ZXP installer. Restart Premiere Pro and open **Window → Extensions → SubtitlePilot**. Skip `setup.bat`; the runtime is already bundled.
+1. **Download SubtitlePilot.** Open [GitHub Releases](https://github.com/mtianms/SubtitlePilot/releases), choose a release, and download the `SubtitlePilot-<version>-win-x64.zxp` file under **Assets**. Do not download the **Source code** ZIP for this method.
+2. **Install a ZXP installer.** Download and install the Windows version of [aescripts ZXP/UXP Installer](https://aescripts.com/learn/zxp-installer/).
+3. **Install the package.** Close Premiere Pro if it’s open. Launch ZXP/UXP Installer, choose **File → Open**, and select the downloaded `.zxp`. Follow the prompts and wait for the installation to finish. Don’t unzip the `.zxp` itself.
+4. **Open SubtitlePilot.** Launch Premiere Pro and go to **Window → Extensions → SubtitlePilot**.
 
-For a manual install from source:
-
-1. Run [setup.bat](setup.bat) from your SubtitlePilot folder. Wait for `Installation complete.` or `Runtime already installed.` before continuing.
-2. Open File Explorer, paste `%APPDATA%\Adobe\CEP\extensions` into the address bar, and create a folder named `com.mtianms.subtitlepilot`. If the `extensions` folder doesn’t exist, create it first.
-3. Copy everything **inside** `plugin` into `com.mtianms.subtitlepilot`. The copied `CSXS` folder should sit directly inside the new folder, not inside another `plugin` folder.
-4. Restart Premiere Pro and open **Window → Extensions → SubtitlePilot**.
-
-<details>
-<summary>SubtitlePilot isn’t listed under Extensions</summary>
-
-First, check that `CSXS\manifest.xml` is in the installed extension folder. If it is, Premiere may be blocking the unsigned panel. In Command Prompt, run the line that matches your Premiere installation’s CEP version, then restart Premiere. Only enable this setting if you trust the unsigned extensions you’ve installed.
-
-```bat
-reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.13 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.14 /v PlayerDebugMode /t REG_SZ /d 1 /f
-reg add HKCU\Software\Adobe\CSXS.15 /v PlayerDebugMode /t REG_SZ /d 1 /f
-```
-
-</details>
+The ZXP already includes the Whisper runtime, so you don’t need to run `setup.bat` or copy plugin files. When you first use the panel, [download a Whisper model](#create-your-first-captions) before transcribing.
 
 ## Create your first captions
 
@@ -106,9 +89,10 @@ Models are stored in `%APPDATA%\SubtitlePilot\models` by default. To free space,
 
 | What you see | What to try |
 | --- | --- |
-| SubtitlePilot isn’t in the Extensions menu | Follow the missing-panel steps under [Install on Windows](#install-on-windows). |
-| **No active sequence** or a bridge error | Open the sequence in the Timeline and click inside it. If the bridge error persists, recopy the contents of `plugin` and restart Premiere. |
-| **Whisper binary not found** | Run `setup.bat` again, then make sure `bin` and its DLLs were copied into the installed extension. |
+| The ZXP installer reports an error | Make sure you opened the `.zxp` from the release’s **Assets**, not the source ZIP. Try downloading it again if it won’t unpack, or check the [installer FAQ](https://aescripts.com/faq/article/view/faq/zxp-installer-faq) for the exact error. |
+| SubtitlePilot isn’t in the Extensions menu | Confirm the installer finished successfully, fully restart Premiere, and check **Window → Extensions** again. Make sure your Premiere version supports [CEP extensions](#compatibility). |
+| **No active sequence** or a bridge error | Open the sequence in the Timeline and click inside it. If the bridge error persists, close Premiere and reinstall the ZXP. |
+| **Whisper binary not found** | Reinstall the ZXP from [GitHub Releases](https://github.com/mtianms/SubtitlePilot/releases). If you installed from source, follow the [manual setup](#development) instead. |
 | The model won’t download | Check your connection and choose **Download** again. Interrupted downloads can resume; **Cancel** discards the partial file. |
 | The GPU isn’t detected | Update your NVIDIA driver or select CPU under **Settings → Manual Device Selection**. If the GPU runs out of memory, SubtitlePilot tries once more on the CPU. |
 | **Model storage is busy** | Wait for the download, transcription, or model operation in another panel to finish, then try again. |
@@ -127,6 +111,23 @@ Models are stored in `%APPDATA%\SubtitlePilot\models` by default. To free space,
 </details>
 
 ## Development
+
+<details>
+<summary>Install manually from source without a ZXP</summary>
+
+1. Run [setup.bat](setup.bat) from the repository root to download the Whisper runtime.
+2. Copy the contents of `plugin` into `%APPDATA%\Adobe\CEP\extensions\com.mtianms.subtitlepilot`. Make sure `CSXS\manifest.xml` is directly inside that extension folder.
+3. For the unsigned source install, enable `PlayerDebugMode` for your version of CEP. For example, run this in Command Prompt for CEP 11; replace `11` with your installed CEP major version if it differs:
+
+   ```bat
+   reg add HKCU\Software\Adobe\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
+   ```
+
+   This allows unsigned CEP extensions to load. Only enable it if you trust the unsigned extensions you’ve installed.
+
+4. Restart Premiere and open **Window → Extensions → SubtitlePilot**.
+
+</details>
 
 ### Build the ZXP on GitHub
 
