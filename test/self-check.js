@@ -15,18 +15,18 @@ function withTempDir(fn) {
   }
 }
 
-const settings = utils.validateSettings({ model: "base", maxWords: 7, badModel: true, device: "gpu" });
+const settings = utils.validateSettings({ model: "base", maxChars: 42, badModel: true, device: "gpu" });
 assert.equal(settings.valid, true);
 assert.equal(settings.sanitized.model, "base");
-assert.equal(settings.sanitized.maxWords, 7);
+assert.equal(settings.sanitized.maxChars, 42);
 assert.equal(settings.sanitized.badModel, true);
 assert.equal(settings.sanitized.device, "gpu");
 assert.equal(utils.validateSettings({ useInOutRange: false }).sanitized.useInOutRange, false);
 
-const invalid = utils.validateSettings({ model: "nope", maxWords: 99, device: "quantum" });
+const invalid = utils.validateSettings({ model: "nope", maxChars: 99, device: "quantum" });
 assert.equal(invalid.valid, false);
 assert.equal("model" in invalid.sanitized, false);
-assert.equal("maxWords" in invalid.sanitized, false);
+assert.equal("maxChars" in invalid.sanitized, false);
 assert.equal("device" in invalid.sanitized, false);
 
 withTempDir((dir) => {

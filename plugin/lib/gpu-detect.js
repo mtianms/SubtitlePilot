@@ -9,7 +9,8 @@ const fs = require("fs");
 const path = require("path");
 const paths = require("./paths");
 
-const GPU_CACHE_TTL_MS = 30000;
+// GPU hardware does not change while Premiere runs, and nvidia-smi blocks the panel's UI thread, so probe once.
+const GPU_CACHE_TTL_MS = Infinity;
 const NVIDIA_SMI_TIMEOUT_MS = 5000;
 let gpuCache = null;
 let gpuCacheTime = 0;

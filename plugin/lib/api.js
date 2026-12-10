@@ -30,6 +30,9 @@ function invalidateModelsCache() {
   modelsCacheTime = 0;
 }
 
+// Set when the saved models folder is unreachable (e.g. unplugged drive) and the default is used instead.
+let modelsDirWarning = "";
+
 function applySettings(settings = {}) {
   const verboseSetting =
     typeof settings.verboseLogging === "boolean"
@@ -38,7 +41,21 @@ function applySettings(settings = {}) {
 
   logger.setVerboseEnabled(verboseSetting === true);
 
-  if (paths.setModelsDir(settings.modelsDir)) {
+  // An unreachable folder must not lock the panel out; fall back to the default until it returns.
+  let modelsDir = settings.modelsDir || "";
+  let warning = "";
+  if (modelsDir) {
+    try {
+      fs.mkdirSync(path.resolve(modelsDir), { recursive: true });
+    } catch (e) {
+      warning = `Models folder ${modelsDir} is unavailable (${e.code || e.message}); using the default folder until it is reachable.`;
+      modelsDir = "";
+    }
+  }
+  if (warning && warning !== modelsDirWarning) logger.warn(warning);
+  modelsDirWarning = warning;
+
+  if (paths.setModelsDir(modelsDir)) {
     invalidateModelsCache();
     transcribeLib.clearPreparedModels();
     logger.info(`Models folder: ${paths.MODELS_DIR}`);
@@ -76,10 +93,10 @@ function getSettingsFromFile() {
     applySettings(sanitized);
     return sanitized;
   } catch (e) {
+    // Keep the folder and logging already in effect; resetting would hide models in a custom folder.
     logger.error("Error reading settings", e);
+    return {};
   }
-  applySettings({});
-  return {};
 }
 
 /**
@@ -137,7 +154,7 @@ function saveSettingsToFile(settings) {
 
 // Caller must hold the model storage lock. Deletes only files SubtitlePilot
 // creates so a user-chosen folder (e.g. Documents) never loses other content.
-async function deleteModelFiles(modelsDir) {
+async function deleteModelFiles(modelsDir, keep = new Set()) {
   let files;
   try {
     files = await fs.promises.readdir(modelsDir);
@@ -152,7 +169,7 @@ async function deleteModelFiles(modelsDir) {
       return file === model || file === `${model}.old` ||
         (file.startsWith(`${model}.`) && file.endsWith(".part"));
     });
-    if (owned) await fs.promises.rm(path.join(modelsDir, file), { force: true });
+    if (owned && !keep.has(file)) await fs.promises.rm(path.join(modelsDir, file), { force: true });
   }
   invalidateModelsCache();
   transcribeLib.clearPreparedModels();
@@ -169,8 +186,55 @@ async function cleanupModelsFromDisk() {
 }
 
 /**
- * Move model storage to a new folder. Models in the current folder are deleted
- * (not moved) and must be downloaded again.
+ * Caller must hold both storage locks. Moves finished SubtitlePilot models to the new folder;
+ * partial downloads are dropped. A model that cannot be moved stays in the old folder.
+ * @returns {string[]} model files left behind
+ */
+async function moveModelFiles(fromDir, toDir) {
+  let files;
+  try {
+    files = await fs.promises.readdir(fromDir);
+  } catch (e) {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  }
+  const models = new Set(Object.keys(MODEL_INFO).map((key) => `ggml-${key}.bin`));
+  const leftBehind = [];
+  for (const file of files) {
+    if (!models.has(file)) continue;
+    const source = path.join(fromDir, file);
+    const target = path.join(toDir, file);
+    try {
+      if (fs.existsSync(target)) {
+        await fs.promises.rm(source, { force: true });
+        continue;
+      }
+      try {
+        await fs.promises.rename(source, target);
+      } catch (e) {
+        if (e.code !== "EXDEV") throw e;
+        // Different drive: copy under a temporary name so a failed copy never looks like a model.
+        const partial = `${target}.moving.part`;
+        try {
+          await fs.promises.copyFile(source, partial);
+          await fs.promises.rename(partial, target);
+        } catch (copyError) {
+          await fs.promises.rm(partial, { force: true });
+          throw copyError;
+        }
+        await fs.promises.rm(source, { force: true });
+      }
+    } catch (e) {
+      logger.error(`Could not move ${file} to ${toDir}`, e);
+      leftBehind.push(file);
+    }
+  }
+  await deleteModelFiles(fromDir, new Set(leftBehind));
+  return leftBehind;
+}
+
+/**
+ * Move model storage to a new folder. Downloaded models move with it.
  * @param {string} dir - Absolute folder path; empty restores the default
  */
 async function changeModelsDir(dir) {
@@ -188,7 +252,22 @@ async function changeModelsDir(dir) {
   const sameDir = process.platform === "win32"
     ? target.toLowerCase() === oldDir.toLowerCase()
     : target === oldDir;
-  if (sameDir) return { success: true, modelsDir: oldDir };
+  const value = target.toLowerCase() === paths.DEFAULT_MODELS_DIR.toLowerCase() ? "" : target;
+  const saveOrThrow = () => {
+    if (!saveSettingsToFile({ modelsDir: value })) {
+      throw new Error("Could not save settings. The models folder was not changed.");
+    }
+  };
+  if (sameDir) {
+    // While falling back from an unreachable saved folder, the saved value still needs replacing.
+    if (!modelsDirWarning) return { success: true, modelsDir: oldDir };
+    try {
+      saveOrThrow();
+    } catch (e) {
+      return { success: false, message: e.message };
+    }
+    return { success: true, modelsDir: paths.MODELS_DIR };
+  }
 
   const checks = [];
   checkDirectoryWritable(target, "Models folder", checks);
@@ -196,28 +275,20 @@ async function changeModelsDir(dir) {
     return { success: false, message: `Models folder is not writable: ${checks[0].detail}` };
   }
 
-  const value = target.toLowerCase() === paths.DEFAULT_MODELS_DIR.toLowerCase() ? "" : target;
-  const saveOrThrow = () => {
-    if (!saveSettingsToFile({ modelsDir: value })) {
-      throw new Error("Could not save settings. The models folder was not changed.");
-    }
-  };
   let message;
   try {
     if (!fs.existsSync(oldDir)) {
-      // Old folder is gone (e.g. unplugged drive): nothing to delete or lock.
+      // Old folder is gone (e.g. unplugged drive): nothing to move or lock.
       saveOrThrow();
     } else {
-      // Hold the old folder's lock so no download lands there mid-switch.
-      await withModelStorageLock(oldDir, async () => {
+      // Hold both locks so no download or transcription touches either folder mid-move.
+      await withModelStorageLock(oldDir, () => withModelStorageLock(target, async () => {
         saveOrThrow();
-        try {
-          await deleteModelFiles(oldDir);
-        } catch (e) {
-          logger.error(`Could not delete old models in ${oldDir}`, e);
-          message = `Models folder changed, but some old model files could not be removed from ${oldDir}.`;
+        const leftBehind = await moveModelFiles(oldDir, target);
+        if (leftBehind.length) {
+          message = `Models folder changed, but ${leftBehind.join(", ")} could not be moved and stayed in ${oldDir}.`;
         }
-      });
+      }));
     }
   } catch (e) {
     return { success: false, message: e.message };
@@ -288,14 +359,18 @@ async function deleteModelFromDisk(modelKey) {
 
   return withModelStorageLock(paths.MODELS_DIR, async () => {
     const modelPath = path.join(paths.MODELS_DIR, `ggml-${modelKey}.bin`);
-    if (fs.existsSync(modelPath)) {
-      await fs.promises.unlink(modelPath);
-      invalidateModelsCache();
-      transcribeLib.invalidatePreparedModel(modelKey);
-      logger.info(`Model deleted: ${modelKey}`);
-      return true;
+    if (!fs.existsSync(modelPath)) return false;
+    await fs.promises.unlink(modelPath);
+    // Leftover partial or replaced copies of this model go with it.
+    for (const file of await fs.promises.readdir(paths.MODELS_DIR)) {
+      if (file.startsWith(`ggml-${modelKey}.bin.`) && /\.(part|old)$/.test(file)) {
+        await fs.promises.rm(path.join(paths.MODELS_DIR, file), { force: true });
+      }
     }
-    return false;
+    invalidateModelsCache();
+    transcribeLib.invalidatePreparedModel(modelKey);
+    logger.info(`Model deleted: ${modelKey}`);
+    return true;
   });
 }
 
@@ -459,7 +534,7 @@ function collectDiagnostics() {
         "warning",
         "Downloaded models",
         "No models downloaded yet",
-        "The selected model will download when needed.",
+        "Choose a model in the Model list and click Download.",
       );
     } else {
       for (const file of modelFiles) {
@@ -599,6 +674,7 @@ const DirectAPI = {
       },
       activeJobs: transcribeLib.getActiveJobs(),
       dataDir: paths.SUBTITLEPILOT_DATA_DIR,
+      modelsDirWarning,
     };
   },
 
@@ -665,7 +741,7 @@ const DirectAPI = {
   },
 
   /**
-   * Change the models folder. Deletes models in the current folder.
+   * Change the models folder. Downloaded models move to the new folder.
    * @param {string} dir - Absolute folder path; empty restores the default
    * @returns {Promise<object>} { success, message?, modelsDir? }
    */
@@ -706,7 +782,15 @@ const DirectAPI = {
    * @returns {object} Paths info
    */
   getPaths() {
-    return paths.getPathsInfo();
+    return { ...paths.getPathsInfo(), modelsDirWarning };
+  },
+
+  /**
+   * Forward backend log lines to the panel's System Logs.
+   * @param {function(string, string)|null} fn - (level, message) callback
+   */
+  setLogSink(fn) {
+    logger.setSink(fn);
   },
 
   /**

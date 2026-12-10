@@ -39,21 +39,78 @@ function formatTime(seconds) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
 }
 
+// Caption layout follows common broadcast guidance: about 42 characters per line, 2 lines,
+// at least 5/6 s on screen, and small gaps closed so captions do not flicker.
+const MAX_LINES = 2;
+const MIN_CAPTION_SECONDS = 5 / 6;
+const CHAIN_GAP_SECONDS = 0.25;
+// Scripts written without spaces between words; captions there break between characters.
+const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+// shortcut: unspaced scripts get 40% of the Latin line length (CJK guides use ~13-16); tune per language if needed.
+const UNSPACED_LINE_FACTOR = 0.4;
+const BREAK_AFTER = /[.,;:!?…。，、！？]["'”’»)\]]*$/u;
+// Whisper invents subtitle credits over music and silence; real dialogue does not contain these.
+const CREDIT_HALLUCINATION = /amara\.org|subtitles by the amara/i;
+// Trained on YouTube, Whisper also ends transcripts with an outro nobody said, over trailing silence or music.
+const OUTRO_HALLUCINATIONS = [
+  "terima kasih telah menonton",
+  "terima kasih sudah menonton",
+  "terima kasih telah menyaksikan",
+  "terima kasih sudah menyaksikan",
+  "terima kasih telah mendengarkan",
+  "terima kasih sudah mendengarkan",
+  "jangan lupa like dan subscribe",
+  "jangan lupa like comment dan subscribe",
+  "jangan lupa subscribe",
+  "sampai jumpa di video berikutnya",
+  "sampai jumpa di video selanjutnya",
+  "sampai jumpa lagi",
+  "thank you for watching",
+  "thanks for watching",
+  "see you in the next video",
+  "please subscribe",
+];
 
-function capitalizeFirstLetter(text) {
-  return String(text || "").replace(/^(\s*)([a-zA-ZÀ-ÿ])/, (match, space, char) => {
-    return space + char.toUpperCase();
+// A caption that is only an outro phrase, allowing a short tail such as "video ini" or "and see you".
+function isOutroHallucination(text) {
+  const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
+  return OUTRO_HALLUCINATIONS.some((phrase) => {
+    if (!normalized.startsWith(phrase)) return false;
+    const rest = normalized.slice(phrase.length).trim();
+    return rest === "" || rest.split(" ").length <= 3;
   });
 }
+
 // shortcut: sentence-initial names are ambiguous, use local NER when that distinction is required.
 function removeSentenceCapitalization(text, startsSentence = true) {
   return String(text || "").replace(
     /(^|[.!?。！？…]\s*)(\p{Lu})/gu,
-    (match, boundary, letter, offset) =>
-      !startsSentence && offset === 0
-        ? match
-        : `${boundary}${letter.toLowerCase()}`,
+    (match, boundary, letter, offset, whole) => {
+      if (!startsSentence && offset === 0) return match;
+      // English "I" (I, I'm, I've) is never lowercased.
+      if (letter === "I" && !/\p{L}/u.test(whole.charAt(offset + match.length))) return match;
+      return `${boundary}${letter.toLowerCase()}`;
+    },
   );
+}
+
+function capitalizeSentenceStarts(text, startsSentence = true) {
+  return String(text || "").replace(
+    /(^\s*|[.!?。！？…]\s+)(\p{Ll})/gu,
+    (match, boundary, letter, offset) =>
+      !startsSentence && offset === 0 ? match : `${boundary}${letter.toUpperCase()}`,
+  );
+}
+
+// Only punctuation at word edges goes; marks inside words and numbers (2,5 · 10:30 · anak-anak · don't)
+// carry meaning. Percent signs stay because "50" and "50%" differ.
+function stripEdgePunctuation(text) {
+  return text
+    .replace(/[\u2013\u2014]/g, " ")
+    .split(/\s+/)
+    .map((word) => word.replace(/^(?:(?!%)\p{P})+|(?:(?!%)\p{P})+$/gu, ""))
+    .filter(Boolean)
+    .join(" ");
 }
 
 function endsSentence(text) {
@@ -67,117 +124,139 @@ function cleanSubtitleText(
 ) {
   let cleaned = String(text || "").trim().replace(/\s+/g, " ");
 
+  // Case changes run first: they need the sentence punctuation that may be stripped next.
   if (formatter.removeCapitalization) {
     cleaned = removeSentenceCapitalization(cleaned, startsSentence);
   }
-
-  if (formatter.removePunctuation) {
-    cleaned = cleaned.replace(/\p{Pd}+/gu, " ").replace(/\p{P}+/gu, "").replace(/\s+/g, " ").trim();
-  }
-
   if (formatter.capitalizeSentences) {
-    cleaned = capitalizeFirstLetter(cleaned);
+    cleaned = capitalizeSentenceStarts(cleaned, startsSentence);
+  }
+  if (formatter.removePunctuation) {
+    cleaned = stripEdgePunctuation(cleaned);
   }
 
   return cleaned;
 }
 
-/**
- * Split SRT blocks to respect maxWords per caption
- * @param {string} srtContent - Original SRT content
- * @param {number} maxWords - Maximum words per caption
- * @returns {string} Processed SRT content
- */
-function processSrtCaptions(
-  srtContent,
-  maxWords,
-  formatter = normalizeFormatterOptions(),
-) {
-  // Normalize newlines
-  const content = srtContent.replace(/\r\n/g, "\n");
-  const blocks = content.trim().split(/\n\s*\n/);
-  let newBlocks = [];
-  let counter = 1;
-  let startsSentence = true;
+function tokenize(text) {
+  if (!/\s/.test(text) && UNSPACED_SCRIPT.test(text)) {
+    return { units: Array.from(text), separator: "" };
+  }
+  return { units: text.split(/\s+/).filter(Boolean), separator: " " };
+}
 
-  for (const block of blocks) {
-    const lines = block.split("\n");
-    if (lines.length < 3) continue; // Skip invalid blocks
-
-    // Extract ID (ignored, we rebuild counter)
-    // Extract Time
-    const timeLineIndex = lines.findIndex((l) => l.includes("-->"));
-    if (timeLineIndex === -1) continue;
-
-    const timeLine = lines[timeLineIndex];
-    // Extract Text (all lines after time)
-    const rawText = lines
-      .slice(timeLineIndex + 1)
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    const text = formatter.removeCapitalization
-      ? removeSentenceCapitalization(rawText, startsSentence)
-      : rawText;
-    if (formatter.removeCapitalization && rawText) {
-      startsSentence = endsSentence(rawText);
-    }
-    const cleanFormatter = formatter.removeCapitalization
-      ? { ...formatter, removeCapitalization: false }
-      : formatter;
-
-    if (!text) continue;
-
-    const timeMatch = timeLine.match(
-      /(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})/,
-    );
-    if (!timeMatch) {
-      // Keep as is if time missing (unlikely)
-      newBlocks.push(`${counter++}\n${timeLine}\n${text}`);
-      continue;
-    }
-
-    const startTime = parseTime(timeMatch[1]);
-    const endTime = parseTime(timeMatch[2]);
-    const duration = endTime - startTime;
-    const words = text.split(" ");
-
-    if (words.length <= maxWords) {
-      newBlocks.push(
-        `${counter++}\n${timeLine}\n${cleanSubtitleText(text, cleanFormatter)}`,
-      );
-    } else {
-      // Needs splitting
-      // Calculate optimal split to avoid orphans
-      const totalWords = words.length;
-      const numChunks = Math.ceil(totalWords / maxWords);
-      // Re-calculate words per chunk to be balanced (e.g. 10 words / 2 chunks = 5 each, not 7 and 3)
-      const balancedCount = Math.ceil(totalWords / numChunks);
-
-      const chunkDuration = duration / numChunks;
-
-      for (let i = 0; i < numChunks; i++) {
-        const chunkStart = startTime + i * chunkDuration;
-        const chunkEnd = chunkStart + chunkDuration;
-
-        // Text slicing
-        const sliceStart = i * balancedCount;
-        const sliceEnd = Math.min((i + 1) * balancedCount, totalWords);
-
-        if (sliceStart >= totalWords) break;
-
-        const chunkText = cleanSubtitleText(
-          words.slice(sliceStart, sliceEnd).join(" "),
-          cleanFormatter,
-        );
-        const timeStr = `${formatTime(chunkStart)} --> ${formatTime(chunkEnd)}`;
-
-        newBlocks.push(`${counter++}\n${timeStr}\n${chunkText}`);
+// Cuts `units` into `parts` groups of similar length, preferring cuts right after punctuation and
+// avoiding groups longer than `maxLength` whenever another cut allows it.
+function splitBalanced(units, separator, parts, maxLength = Infinity) {
+  if (parts <= 1 || units.length <= 1) return [units];
+  const prefix = [0];
+  for (const unit of units) prefix.push(prefix[prefix.length - 1] + unit.length + separator.length);
+  const total = prefix[prefix.length - 1];
+  const overflow = (length) => Math.max(0, length - separator.length - maxLength) * 1000;
+  const groups = [];
+  let start = 0;
+  for (let part = 1; part < parts; part++) {
+    const target = (total * part) / parts;
+    let best = start;
+    let bestScore = Infinity;
+    for (let i = start; i < units.length - (parts - part); i++) {
+      const bonus = BREAK_AFTER.test(units[i]) ? (total / parts) * 0.5 : 0;
+      const tail = part === parts - 1 ? overflow(total - prefix[i + 1]) : 0;
+      const score = Math.abs(prefix[i + 1] - target) - bonus + overflow(prefix[i + 1] - prefix[start]) + tail;
+      if (score < bestScore) {
+        bestScore = score;
+        best = i;
       }
+    }
+    groups.push(units.slice(start, best + 1));
+    start = best + 1;
+  }
+  groups.push(units.slice(start));
+  return groups;
+}
+
+/**
+ * Re-cut Whisper segments into readable captions: at most `maxChars` per line and two lines per
+ * caption, time shared by text length, at least 5/6 s each, no overlaps and no flicker gaps.
+ * @param {string} srtContent - SRT content
+ * @param {object} [options] - { maxChars }
+ * @returns {string} SRT content
+ */
+function layoutCaptions(srtContent, { maxChars = 42 } = {}) {
+  const blocks = parseSrtBlocks(srtContent)
+    .filter((block) => block.endTime > block.startTime)
+    .sort((a, b) => a.startTime - b.startTime);
+  if (blocks.length === 0) return srtContent;
+
+  const captions = [];
+  for (const block of blocks) {
+    const { units, separator } = tokenize(block.text);
+    const lineLimit = separator ? maxChars : Math.max(8, Math.round(maxChars * UNSPACED_LINE_FACTOR));
+    const textLength = units.join(separator).length;
+    const duration = block.endTime - block.startTime;
+    const wanted = Math.ceil(textLength / (lineLimit * MAX_LINES));
+    const affordable = Math.max(1, Math.floor(duration / MIN_CAPTION_SECONDS));
+    const groups = splitBalanced(units, separator, Math.min(wanted, affordable, units.length), lineLimit * MAX_LINES);
+    const lengths = groups.map((group) => group.join(separator).length);
+    const lengthSum = lengths.reduce((sum, length) => sum + length, 0) || 1;
+    let start = block.startTime;
+    groups.forEach((group, index) => {
+      const end = index === groups.length - 1
+        ? block.endTime
+        : start + duration * (lengths[index] / lengthSum);
+      const lineCount = Math.min(group.length, Math.ceil(lengths[index] / lineLimit));
+      const lines = splitBalanced(group, separator, lineCount, lineLimit).map((line) => line.join(separator));
+      captions.push({ start, end, lines });
+      start = end;
+    });
+  }
+
+  for (let i = 0; i < captions.length; i++) {
+    const caption = captions[i];
+    const next = captions[i + 1];
+    if (next && caption.end > next.start) caption.end = next.start;
+    if (caption.end - caption.start < MIN_CAPTION_SECONDS) {
+      const limit = next ? Math.max(next.start, caption.end) : Infinity;
+      caption.end = Math.min(caption.start + MIN_CAPTION_SECONDS, limit);
+    }
+    if (next && next.start > caption.end && next.start - caption.end < CHAIN_GAP_SECONDS) {
+      caption.end = next.start;
     }
   }
 
-  return newBlocks.join("\n\n");
+  return captions
+    .filter((caption) => caption.end > caption.start)
+    .map((caption, index) =>
+      `${index + 1}\n${formatTime(caption.start)} --> ${formatTime(caption.end)}\n${caption.lines.join("\n")}`,
+    )
+    .join("\n\n");
+}
+
+/**
+ * Time range of every caption, in the order removeHallucinations sees them.
+ * @param {string} srtContent - SRT content
+ * @returns {Array<{start: number, end: number}>} Seconds
+ */
+function captionWindows(srtContent) {
+  return parseSrtBlocks(srtContent).map((block) => ({ start: block.startTime, end: block.endTime }));
+}
+
+/**
+ * Drop captions Whisper invents: subtitle credits anywhere, any caption over silent audio, and
+ * outro phrases ("Terima kasih telah menonton") that end the transcript.
+ * @param {string} srtContent - SRT content
+ * @param {boolean[]|null} [silent] - Per caption (captionWindows order): true when its audio is silent
+ * @returns {string} SRT content
+ */
+function removeHallucinations(srtContent, silent = null) {
+  const blocks = parseSrtBlocks(srtContent);
+  const kept = blocks.filter((block, index) =>
+    !CREDIT_HALLUCINATION.test(block.text) && !(silent && silent[index]),
+  );
+  // shortcut: without speech detection, a trailing outro over music cannot be told from a spoken one;
+  // both go. Mid-video outros stay unless their audio is silent.
+  while (kept.length && isOutroHallucination(kept[kept.length - 1].text)) kept.pop();
+  return kept.length === blocks.length ? srtContent : renumberSrtBlocks(kept);
 }
 
 /**
@@ -193,23 +272,26 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
   if (blocks.length === 0) return srtContent;
 
   let startsSentence = true;
-  return blocks
-    .map((block) => {
-      const lines = block.split("\n");
-      const timeLineIndex = lines.findIndex((line) => line.includes("-->"));
-      if (timeLineIndex === -1) return block;
+  const items = blocks.map((block) => {
+    const lines = block.split("\n");
+    const timeLineIndex = lines.findIndex((line) => line.includes("-->"));
+    if (timeLineIndex === -1) return { block, empty: false };
 
-      for (let i = timeLineIndex + 1; i < lines.length; i++) {
-        const textLine = lines[i];
-        lines[i] = cleanSubtitleText(textLine, formatter, startsSentence);
-        if (formatter.removeCapitalization && textLine.trim()) {
-          startsSentence = endsSentence(textLine);
-        }
-      }
+    const text = [];
+    for (const textLine of lines.slice(timeLineIndex + 1)) {
+      const cleaned = cleanSubtitleText(textLine, formatter, startsSentence);
+      if (textLine.trim()) startsSentence = endsSentence(textLine);
+      // A blank line inside a block would end the SRT record early.
+      if (cleaned) text.push(cleaned);
+    }
 
-      return lines.join("\n");
-    })
-    .join("\n\n");
+    return { block: [...lines.slice(0, timeLineIndex + 1), ...text].join("\n"), empty: text.length === 0 };
+  });
+  // A caption that was only punctuation (e.g. a "..." hallucination) would import as an empty caption.
+  const kept = items.filter((item) => !item.empty);
+  return kept.length === items.length
+    ? kept.map((item) => item.block).join("\n\n")
+    : renumberSrtBlocks(kept);
 }
 
 function parseSrtBlocks(srtContent) {
@@ -354,7 +436,9 @@ function renumberSrtBlocks(blocks) {
 module.exports = {
   parseTime,
   formatTime,
-  processSrtCaptions,
+  layoutCaptions,
+  captionWindows,
+  removeHallucinations,
   normalizeSrtTextLines,
   trimSrtToMaxEndTime,
   removeDuplicateCaptions,

@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none';" />
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none';" />
   <title>SubtitlePilot</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
@@ -21,62 +21,8 @@
         </button>
       </div>
       <div class="modal-body">
-        <h3>Storage Management</h3>
-        <p>Manage downloaded AI models to free up disk space.</p>
-
-        <!-- Downloaded Models List -->
-        <div id="models-list-container" class="models-list-container">
-          <div class="models-list-header">
-            <span class="models-title">Downloaded Models</span>
-            <span id="models-total-size" class="models-total-size"></span>
-          </div>
-          <div id="models-list" class="models-list">
-            <div class="models-loading">Loading...</div>
-          </div>
-        </div>
-
-        <div class="control-group" style="margin-top: 10px">
-          <button type="button" id="delete-models-btn" class="danger-btn" style="width: 100%"
-            title="Removes all downloaded Whisper models to free up disk space">
-            Delete All Models
-          </button>
-        </div>
-
-        <div class="control-group" style="margin-top: 10px">
-          <span class="models-title">Models Location</span>
-          <div id="models-dir-path" class="models-dir-path" title=""></div>
-          <div style="display: flex; gap: 6px; margin-top: 6px">
-            <button type="button" id="change-models-dir-btn" class="secondary-btn" style="flex: 1"
-              title="Choose a different folder for AI models. Current models will be deleted.">
-              Change Location…
-            </button>
-            <button type="button" id="reset-models-dir-btn" class="secondary-btn" style="flex: 1"
-              title="Use the default models folder. Current models will be deleted.">
-              Reset to Default
-            </button>
-          </div>
-        </div>
-
-        <div id="uninstall-status" class="status-message hidden" role="status" aria-live="polite"
-          aria-atomic="true"></div>
-
-        <h3 style="margin-top: 18px">Diagnostics</h3>
-        <p>Check local setup, models, GPU, and Premiere bridge files.</p>
-
-        <div class="control-group" style="margin-top: 10px">
-          <button type="button" id="run-diagnostics-btn" class="secondary-btn" style="width: 100%"
-            title="Checks SubtitlePilot local setup and reports common issues">
-            Check Setup
-          </button>
-        </div>
-
-        <div id="diagnostics-summary" class="diagnostics-summary hidden" role="status" aria-live="polite"
-          aria-atomic="true"></div>
-        <div id="diagnostics-list" class="diagnostics-list hidden" aria-live="polite"></div>
-
-        <h3 style="margin-top: 18px">Advanced</h3>
-
-        <!-- Processing Device Setting -->
+        <h3>Processing</h3>
+        <p>Which hardware runs Whisper. Auto picks a CUDA GPU when one is available.</p>
         <div class="toggle-group device-toggle-group">
           <label class="toggle-label">
             <input type="checkbox" id="manual-device-toggle" aria-controls="device-selector" />
@@ -95,12 +41,67 @@
             </button>
           </div>
           <div id="device-auto-label" class="device-auto-label hidden">
-            Auto (Best Available)
+            Auto (detecting…)
           </div>
           <input type="hidden" id="device-select" value="auto" />
         </div>
 
-        <div class="toggle-group" style="margin-top: 10px">
+        <h3 class="settings-section">Storage Management</h3>
+        <p>Manage downloaded AI models to free up disk space.</p>
+
+        <div class="control-group settings-block">
+          <span class="models-title">Models Location</span>
+          <div id="models-dir-path" class="models-dir-path" title=""></div>
+          <div class="button-row">
+            <button type="button" id="change-models-dir-btn" class="secondary-btn"
+              title="Choose a different folder for AI models. Downloaded models move with it.">
+              Change Location…
+            </button>
+            <button type="button" id="reset-models-dir-btn" class="secondary-btn"
+              title="Use the default models folder. Downloaded models move with it.">
+              Reset to Default
+            </button>
+          </div>
+        </div>
+
+        <!-- Downloaded Models List -->
+        <div id="models-list-container" class="models-list-container">
+          <div class="models-list-header">
+            <span class="models-title">Downloaded Models</span>
+            <span id="models-total-size" class="models-total-size"></span>
+          </div>
+          <div id="models-list" class="models-list">
+            <div class="models-loading">Loading...</div>
+          </div>
+        </div>
+
+        <div class="control-group settings-block">
+          <button type="button" id="delete-models-btn" class="danger-btn full-width"
+            title="Removes all downloaded Whisper models to free up disk space">
+            Delete All Models
+          </button>
+        </div>
+
+        <div id="uninstall-status" class="status-message hidden" role="status" aria-live="polite"
+          aria-atomic="true"></div>
+
+        <h3 class="settings-section">Diagnostics</h3>
+        <p>Check local setup, models, GPU, and Premiere bridge files.</p>
+
+        <div class="control-group settings-block">
+          <button type="button" id="run-diagnostics-btn" class="secondary-btn full-width"
+            title="Checks SubtitlePilot local setup and reports common issues">
+            Check Setup
+          </button>
+        </div>
+
+        <div id="diagnostics-summary" class="diagnostics-summary hidden" role="status" aria-live="polite"
+          aria-atomic="true"></div>
+        <div id="diagnostics-list" class="diagnostics-list hidden" aria-live="polite"></div>
+
+        <h3 class="settings-section">Advanced</h3>
+
+        <div class="toggle-group settings-block">
           <label class="toggle-label">
             <input type="checkbox" id="verbose-logging-toggle" />
             <span class="toggle-slider"></span>
@@ -111,16 +112,9 @@
           </label>
         </div>
 
-        <div style="
-              margin-top: 12px;
-              margin-bottom: 6px;
-              display: flex;
-              justify-content: space-between;
-              align-items: center;
-            ">
-          <h3 style="margin: 0">System Logs</h3>
-          <button type="button" id="clear-log-btn" class="secondary-btn small-btn"
-            style="padding: 2px 8px; height: 24px">
+        <div class="log-header">
+          <h3>System Logs</h3>
+          <button type="button" id="clear-log-btn" class="secondary-btn small-btn">
             Clear
           </button>
         </div>
@@ -133,7 +127,7 @@
   <!-- Custom Confirmation Dialog -->
   <div id="confirm-dialog" class="modal hidden" role="dialog" aria-modal="true"
     aria-labelledby="confirm-title" aria-describedby="confirm-message" aria-hidden="true">
-    <div class="modal-content" style="max-width: 330px">
+    <div class="modal-content modal-content-narrow">
       <div class="modal-header">
         <h2 id="confirm-title">Confirm Action</h2>
       </div>
@@ -157,19 +151,17 @@
   </div>
 
   <div id="app-shell" class="app-shell hidden" aria-hidden="true">
-    <!-- Tab Navigation (moved to be part of header wrapper) -->
-    <div class="header-wrapper">
+    <div id="app-header" class="header-wrapper">
     <div class="header">
       <div class="header-left">
         <h1>SubtitlePilot</h1>
         <span>by <b>MTIANMS</b></span>
       </div>
       <div class="header-right">
-        <div class="status-wrapper" title="Plugin Status">
+        <button type="button" id="status-btn" class="status-wrapper" title="Plugin status: open diagnostics">
           <span id="server-indicator" class="indicator loading"></span>
-          <span id="server-status-text" class="status-text" role="status" aria-live="polite"
-            aria-atomic="true">Starting...</span>
-        </div>
+          <span id="server-status-text" class="status-text" aria-live="polite" aria-atomic="true">Starting...</span>
+        </button>
         <button type="button" id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings"
           aria-controls="settings-modal" aria-expanded="false">
           <img src="assets/settings.svg" alt="Settings" class="settings-icon" />
@@ -180,9 +172,9 @@
 
     <div class="container">
     <!-- Transcribe -->
-    <div id="transcribe-tab" class="tab-content active">
+    <div id="transcribe-tab" class="main-view">
       <div class="control-group">
-        <label id="model-label">Model Size</label>
+        <label id="model-label">Model</label>
         <div class="custom-dropdown" id="model-dropdown">
           <div class="dropdown-selected" id="model-selected" role="button" tabindex="0" aria-haspopup="listbox"
             aria-expanded="false" aria-disabled="false" aria-controls="model-options"
@@ -451,27 +443,44 @@
       </div>
 
       <div class="control-group">
+        <label for="vocabulary-input">Vocabulary</label>
+        <input type="text" id="vocabulary-input" class="text-input" maxlength="400" autocomplete="off"
+          placeholder="Names, brands, terms (optional)"
+          title="Whisper prefers these spellings for names and terms it hears." />
+      </div>
+
+      <div class="control-group">
         <label id="subtitle-format-label">Subtitle Format</label>
         <div class="formatter-panel">
           <div class="formatter-slider-row">
-            <label for="max-words-slider" class="mini-label">Words/line</label>
-            <input type="range" id="max-words-slider" class="slider-input" min="0" max="20" value="0" />
-            <span id="max-words-value" class="slider-value">Auto</span>
+            <label for="max-chars-slider" class="mini-label">Chars/line</label>
+            <input type="range" id="max-chars-slider" class="slider-input" min="20" max="60" value="42"
+              title="Maximum characters per caption line. Captions use up to two lines." />
+            <span id="max-chars-value" class="slider-value">42</span>
           </div>
 
           <div class="formatter-mini-grid">
-            <label class="mini-check" title="Remove punctuation from subtitle text">
+            <label class="mini-check" title="Remove punctuation at word edges; marks inside words and numbers stay">
               <input type="checkbox" id="formatter-remove-punctuation-toggle" checked />
               <span>Remove punctuation</span>
             </label>
-            <label class="mini-check" title="Capitalize the first letter">
-              <input type="checkbox" id="formatter-capitalize-toggle" />
-              <span>Capitalize</span>
-            </label>
-            <label class="mini-check" title="Lowercase sentence-initial letters only">
-              <input type="checkbox" id="formatter-remove-capitalization-toggle" />
-              <span>Remove capitalization</span>
-            </label>
+            <div class="formatter-case" role="radiogroup" aria-labelledby="formatter-case-label">
+              <span id="formatter-case-label" class="mini-label">Sentence start</span>
+              <div class="formatter-case-options">
+                <label class="mini-check" title="Keep the casing Whisper produced">
+                  <input type="radio" name="formatter-case" id="formatter-case-original" checked />
+                  <span>Original</span>
+                </label>
+                <label class="mini-check" title="Uppercase the first letter of each subtitle">
+                  <input type="radio" name="formatter-case" id="formatter-capitalize-toggle" />
+                  <span>Capitalize</span>
+                </label>
+                <label class="mini-check" title="Lowercase the first letter of each sentence">
+                  <input type="radio" name="formatter-case" id="formatter-remove-capitalization-toggle" />
+                  <span>Lowercase</span>
+                </label>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -488,21 +497,31 @@
         </div>
 
         <div class="toggle-group">
-          <label class="toggle-label">
+          <label class="toggle-label"
+            title="Keep the SRT file in the project folder under SubtitlePilot. When off, it is removed after the captions are added to the timeline.">
             <input type="checkbox" id="save-srt-toggle" checked />
             <span class="toggle-slider"></span>
             <span class="toggle-text">
-              <strong>Save SRT</strong>
+              <strong>Keep SRT file</strong>
             </span>
           </label>
         </div>
       </div>
-      <!-- Transcribe Button / Progress -->
-      <footer class="transcribe-button-container" aria-label="Transcription actions">
-        <button type="button" id="transcribe-btn" class="transcribe-btn" disabled>
-          <span class="btn-text">Transcribe Sequence</span>
-        </button>
-        <button type="button" id="cancel-btn" class="cancel-btn hidden">Cancel</button>
+      <!-- Result notice, progress, and actions -->
+      <footer id="transcribe-footer" class="transcribe-button-container" aria-label="Transcription actions">
+        <progress id="progress-bar" class="progress-bar hidden" max="100" value="0" aria-hidden="true"></progress>
+        <div id="sequence-info" class="sequence-info hidden"></div>
+        <div id="panel-notice" class="panel-notice is-empty" role="status" aria-live="polite" aria-atomic="true">
+          <span id="panel-notice-text" class="panel-notice-text"></span>
+          <button type="button" id="panel-notice-action" class="secondary-btn small-btn hidden"></button>
+          <button type="button" id="panel-notice-close" class="close-btn notice-close hidden" aria-label="Dismiss message">&times;</button>
+        </div>
+        <div class="footer-actions">
+          <button type="button" id="transcribe-btn" class="transcribe-btn" disabled>
+            <span class="btn-text">Transcribe Sequence</span>
+          </button>
+          <button type="button" id="cancel-btn" class="cancel-btn hidden">Cancel</button>
+        </div>
         <span id="progress-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
       </footer>
     </div>

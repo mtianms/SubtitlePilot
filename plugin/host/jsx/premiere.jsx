@@ -293,8 +293,14 @@ $._PPP_ = {
             var cleanupResult = "kept";
             if (!keepInBin) {
               try {
-                // deleteBin returns 0 on success; only delete this import's dedicated bin.
-                cleanupResult = importTarget.deleteBin() === 0 ? "removed" : "failed";
+                // deleteBin's return value differs between Premiere versions, so check the project itself.
+                var tempBinId = importTarget.nodeId;
+                importTarget.deleteBin();
+                var binRemains = false;
+                for (var rootIndex = 0; rootIndex < rootItem.children.numItems; rootIndex++) {
+                  if (rootItem.children[rootIndex].nodeId === tempBinId) binRemains = true;
+                }
+                cleanupResult = binRemains ? "failed" : "removed";
               } catch (cleanupErr) {
                 cleanupResult = "failed: " + cleanupErr.toString();
               }

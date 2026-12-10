@@ -364,7 +364,8 @@ test("an asynchronous model deletion blocks Transcribe until deletion finishes",
   assert.equal(fs.existsSync(file), false);
   assert.equal(held.state.operationInProgress, false);
   assert.equal(held.state.modelReady, false);
-  assert.equal(held.elements.transcribeBtn.disabled, true);
+  assert.equal(held.elements.transcribeBtn.disabled, false);
+  assert.equal(held.elements.transcribeBtn.dataset.action, "download", "a missing model turns Transcribe into its download");
 });
 
 for (const scenario of [
@@ -393,6 +394,8 @@ function transcriptionPanel(dir, apiOverrides = {}, evalScript) {
   const panel = loadPanel(apiOverrides, evalScript);
   panel.setSequenceReader(async () => ({ ...sequence, projectPath: path.join(dir, "demo.prproj") }));
   panel.setExporter(async () => ({ success: true, audioPath: path.join(dir, "export.wav") }));
+  panel.confirmations = 0;
+  panel.setConfirmation(async () => { panel.confirmations++; return true; });
   return panel;
 }
 
@@ -416,23 +419,23 @@ test("independent panels reserve different SRT versions through import and prese
   const second = transcriptionPanel(dir, {
     transcribe: (options) => { secondPath = options.outputPath; return secondJob.promise; },
   });
-  first.state.saveSrtEnabled = false;
   const firstOperation = first.startTranscription();
   const secondOperation = second.startTranscription();
   await new Promise(setImmediate);
   assert.equal(path.basename(firstPath), "Main_3.srt");
+  assert.equal(first.confirmations, 1, "an existing SRT for the sequence asks before adding another caption track");
   assert.equal(path.basename(secondPath), "Main_4.srt");
   assert.equal(fs.existsSync(firstPath), false, "reservation must not create a fake SRT");
   assert.equal(fs.existsSync(`${firstPath}.lock`), true);
   assert.equal(fs.existsSync(`${secondPath}.lock`), true);
-  fs.writeFileSync(firstPath, "temporary captions");
+  fs.writeFileSync(firstPath, "kept captions");
   firstJob.resolve({ srtPath: firstPath, subtitleCount: 1 });
   await new Promise(setImmediate);
   assert.equal(typeof finishImport, "function");
   assert.equal(fs.existsSync(`${firstPath}.lock`), true, "claim stays held during host import");
   finishImport(JSON.stringify({ success: true, mode: "track", cleanupResult: "removed" }));
   await firstOperation;
-  assert.equal(fs.existsSync(firstPath), false);
+  assert.equal(fs.readFileSync(firstPath, "utf8"), "kept captions", "Keep SRT file keeps the reserved SRT");
   assert.equal(fs.existsSync(`${firstPath}.lock`), false);
   secondJob.reject(new Error("Transcription failed"));
   await secondOperation;
@@ -440,6 +443,32 @@ test("independent panels reserve different SRT versions through import and prese
   assert.equal(fs.readFileSync(existing, "utf8"), "saved captions");
   assert.equal(fs.readFileSync(orphan, "utf8"), "crashed panel");
 });
+
+for (const scenario of [
+  { reply: { success: true, mode: "track", cleanupResult: "removed" }, projectFiles: [] },
+  { reply: { success: false, mode: "track", message: "importFiles returned false" }, projectFiles: ["Main_1.srt"] },
+]) {
+  test(`Keep SRT off writes nothing next to the project unless import ${scenario.reply.success ? "succeeds" : "fails"}`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-keep-off-"));
+    let outputPath;
+    t.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (outputPath) fs.rmSync(outputPath, { force: true });
+    });
+    const panel = transcriptionPanel(dir, {
+      async transcribe(options) {
+        outputPath = options.outputPath;
+        fs.writeFileSync(outputPath, "1\n00:00:00,000 --> 00:00:01,000\nHi\n");
+        return { srtPath: outputPath, subtitleCount: 1 };
+      },
+    }, (_script, callback) => callback(JSON.stringify(scenario.reply)));
+    panel.state.saveSrtEnabled = false;
+    await panel.startTranscription();
+    assert.equal(path.resolve(path.dirname(outputPath)), path.resolve(os.tmpdir()));
+    const projectDir = path.join(dir, "SubtitlePilot");
+    assert.deepEqual(fs.existsSync(projectDir) ? fs.readdirSync(projectDir) : [], scenario.projectFiles);
+  });
+}
 
 for (const cancelled of [false, true]) {
   test(`SRT reservation releases on ${cancelled ? "cancellation" : "failure"} without deleting output`, async (t) => {
@@ -463,7 +492,7 @@ for (const cancelled of [false, true]) {
     assert.equal(panel.state.currentJobId, null);
     assert.equal(panel.elements.transcribeBtn.disabled, false);
     const failures = panel.elements.logContainer.children.filter(
-      (entry) => entry.children[1].textContent === " Transcription failed",
+      (entry) => entry.children[1].textContent.startsWith(" Transcription failed"),
     );
     assert.equal(failures.length, cancelled ? 0 : 1, "only the outer handler logs failure");
   });
@@ -510,7 +539,7 @@ for (const save of [false, true]) {
   });
 }
 
-test("a corrupt model failure disables transcription and restores the model download button", async (t) => {
+test("a corrupt model failure blocks transcription and offers a fresh model download", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-corrupt-model-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const panel = transcriptionPanel(dir, {
@@ -525,7 +554,7 @@ test("a corrupt model failure disables transcription and restores the model down
   await panel.startTranscription();
   assert.equal(panel.state.modelReady, false);
   assert.equal(panel.elements.serverStatusText.textContent, "Model required");
-  assert.equal(panel.elements.transcribeBtn.disabled, true);
+  assert.equal(panel.elements.transcribeBtn.dataset.action, "download");
   assert.equal(panel.state.currentJobId, null);
   const download = option.children.find((child) => child.className === "option-btn download");
   assert.ok(download, "selected corrupt model offers a fresh download");

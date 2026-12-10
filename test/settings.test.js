@@ -153,15 +153,15 @@ test("a failed atomic write closes and removes only its owned lock", () => {
 test("malformed and invalid existing settings survive failed saves", () => {
   runScenario(() => {
     const api = newApi();
-    for (const original of ['{"maxWords":', "null", "[]", '{"maxWords":"invalid","keep":"value"}']) {
+    for (const original of ['{"maxChars":', "null", "[]", '{"maxChars":"invalid","keep":"value"}']) {
       fs.writeFileSync(settingsPath, original);
       assert.deepEqual(api.saveSettings({ saveSrt: false }), { success: false });
       assert.equal(fs.readFileSync(settingsPath, "utf8"), original);
       assert.equal(fs.existsSync(lockPath), false);
     }
-    seed({ maxWords: 12 });
+    seed({ maxChars: 30 });
     assert.deepEqual(api.saveSettings({ saveSrt: false }), { success: true });
-    assert.deepEqual(read(), { maxWords: 12, saveSrt: false });
+    assert.deepEqual(read(), { maxChars: 30, saveSrt: false });
   });
 });
 
@@ -225,5 +225,21 @@ test("a saved models folder is applied on startup; invalid values fall back to t
     seed({ modelsDir: "relative/models" });
     newApi().getSettings();
     assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+  });
+});
+
+test("an unreachable saved models folder falls back to the default and Reset clears it", () => {
+  runScenario(async () => {
+    const path = require("node:path");
+    const blocker = path.join(paths.SUBTITLEPILOT_DATA_DIR, "not-a-folder");
+    fs.writeFileSync(blocker, "a file where the folder's parent should be");
+    seed({ modelsDir: path.join(blocker, "models") });
+    const api = newApi();
+    api.initPaths();
+    assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+    assert.match(api.getStatus().modelsDirWarning, /unavailable/);
+    assert.equal((await api.changeModelsDir("")).success, true);
+    assert.equal(read().modelsDir, "");
+    assert.equal(api.getPaths().modelsDirWarning, "");
   });
 });

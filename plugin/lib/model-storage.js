@@ -14,7 +14,6 @@ const MODEL_SHA256 = {
   medium: "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
   "medium.en": "cc37e93478338ec7700281a7ac30a10128929eb8f427dda2e865faa8f6da4356",
   large: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
-  "large-v3": "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
 };
 const verifiedModelCache = new Map();
 
@@ -43,8 +42,19 @@ async function withModelStorageLock(modelsDir, operation) {
   }
 
   try {
+    const owners = [process.pid];
     fs.writeSync(lockFd, String(process.pid));
-    return await operation();
+    // Child processes (Whisper) are recorded too, so a lock is stale only once every owner is gone.
+    const lock = {
+      addPid(pid) {
+        if (!pid) return;
+        owners.push(pid);
+        const content = owners.join(" ");
+        fs.writeSync(lockFd, content, 0);
+        fs.ftruncateSync(lockFd, Buffer.byteLength(content));
+      },
+    };
+    return await operation(lock);
   } finally {
     try {
       const owned = fs.fstatSync(lockFd);
@@ -75,18 +85,21 @@ function readLock(lockPath) {
   }
 }
 
-// Returns the lock content when it names a pid of a process that no longer exists, else null.
+// Returns the lock content when every pid it names belongs to a process that no longer exists, else null.
 function readStaleLock(lockPath) {
   const content = readLock(lockPath);
-  if (content === null || !/^\d+$/.test(content)) return null;
-  const pid = Number(content);
-  if (pid === process.pid) return null;
-  try {
-    process.kill(pid, 0);
-    return null;
-  } catch (error) {
-    return error.code === "ESRCH" ? content : null;
+  if (content === null || !/^\d+( \d+)*$/.test(content)) return null;
+  const pids = content.split(" ").map(Number);
+  if (pids.includes(process.pid)) return null;
+  for (const pid of pids) {
+    try {
+      process.kill(pid, 0);
+      return null;
+    } catch (error) {
+      if (error.code !== "ESRCH") return null;
+    }
   }
+  return content;
 }
 
 function isModelSizeValid(modelPath, expectedSizeMB) {

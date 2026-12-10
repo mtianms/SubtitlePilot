@@ -16,7 +16,7 @@ function ExtendScriptFile(file) {
 function importContext(keep, importFiles) {
   const rootChildren = { numItems: 0 };
   const root = { children: rootChildren, createBin(name) {
-    const bin = { name, children: { numItems: 0 }, deleteBin() {
+    const bin = { name, nodeId: "temp-bin", children: { numItems: 0 }, deleteBin() {
       delete rootChildren[0];
       rootChildren.numItems = 0;
       return 0;
@@ -56,11 +56,11 @@ for (const imports of [false, true]) {
 for (const keep of [false, true]) {
   for (const trackCreated of [false, true]) {
     test(`caption cleanup: save=${keep}, track=${trackCreated}`, () => {
-      const unrelated = { name: "User media" };
+      const unrelated = { name: "User media", nodeId: "user-media" };
       const children = { numItems: 0 };
       const rootChildren = { 0: unrelated, numItems: 1 };
       let created = false;
-      const bin = { children, deleteBin() {
+      const bin = { nodeId: "temp-bin", children, deleteBin() {
         assert.equal(created, true);
         delete rootChildren[1];
         rootChildren.numItems--;

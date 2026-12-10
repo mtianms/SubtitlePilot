@@ -335,7 +335,7 @@ test("only whisper progress lines move transcription progress", () => {
   });
 });
 
-test("changing the models folder deletes old models, persists, and never deletes unrelated files", () => {
+test("changing the models folder moves old models, persists, and never touches unrelated files", () => {
   runScenario(async () => {
     const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "My Models");
     fs.mkdirSync(custom);
@@ -345,8 +345,13 @@ test("changing the models folder deletes old models, persists, and never deletes
     const userFiles = ["ggml-base.dll", "ggml-other.bin", "keep.txt"];
     const savedDir = () => JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8")).modelsDir;
 
+    const modelBytes = fs.readFileSync(modelPath);
     assert.deepEqual(await api.changeModelsDir(custom), { success: true, modelsDir: custom });
     assert.equal(fs.existsSync(modelPath), false);
+    const movedModel = path.join(custom, "ggml-tiny.bin");
+    assert.deepEqual(fs.readFileSync(movedModel), modelBytes);
+    // Remove the moved copy so the next step proves new downloads land in the new folder.
+    fs.rmSync(movedModel);
     assert.equal(fs.existsSync(lockPath), false);
     assert.equal(savedDir(), custom);
 
@@ -378,6 +383,69 @@ test("a failed settings save keeps the old models and folder", () => {
     assert.equal(result.success, false);
     assert.equal(fs.existsSync(modelPath), true);
     assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
+test("an interrupted download resumes from the partial file with a Range request", () => {
+  runScenario(async () => {
+    fs.unlinkSync(modelPath);
+    const ranges = [];
+    https.get = (url, options, callback) => {
+      const first = ranges.length === 0;
+      ranges.push(options.headers.Range || null);
+      const request = new EventEmitter();
+      request.destroy = () => {};
+      const response = new PassThrough();
+      response.statusCode = first ? 200 : 206;
+      const body = first ? payload.subarray(0, 8) : payload.subarray(8);
+      response.headers = { "content-length": String(first ? payload.length : payload.length - 8) };
+      setImmediate(() => { callback(response); response.end(body); });
+      return request;
+    };
+    const progress = [];
+    assert.equal(await downloader.downloadModel("tiny", paths.MODELS_DIR, (percent) => progress.push(percent)), modelPath);
+    assert.deepEqual(ranges, [null, "bytes=8-"]);
+    assert.deepEqual(fs.readFileSync(modelPath), payload);
+    assert.deepEqual(progress, [...new Set(progress)], "one progress callback per percent");
+    assert.deepEqual(fs.readdirSync(paths.MODELS_DIR), ["ggml-tiny.bin"]);
+  });
+});
+
+test("a lock stays held while any recorded owner process is alive", () => {
+  runScenario(async () => {
+    const dead = childProcess.spawnSync(process.execPath, ["-e", "0"]);
+    fs.writeFileSync(lockPath, `${dead.pid} ${process.ppid}`);
+    assert.equal((await api.deleteModel("tiny")).success, false);
+    assert.equal(fs.existsSync(modelPath), true);
+    fs.writeFileSync(lockPath, `${dead.pid} ${dead.pid}`);
+    assert.equal((await api.deleteModel("tiny")).success, true);
+  });
+});
+
+test("a GPU out-of-memory failure retries once on CPU with the same audio", () => {
+  runScenario(async () => {
+    gpu.getBestWhisperBinary = () => ({ type: "cuda", path: "fixture-whisper" });
+    const spawned = [];
+    const baseSpawn = childProcess.spawn;
+    childProcess.spawn = (command, args, spawnOptions) => {
+      spawned.push(args);
+      return baseSpawn(command, args, spawnOptions);
+    };
+    delete require.cache[require.resolve(path.join(libDir, "transcribe"))];
+    const gpuTranscribe = require(path.join(libDir, "transcribe"));
+    let started = new Promise((resolve) => { onSpawn = resolve; });
+    const pending = gpuTranscribe.transcribe(options);
+    await started;
+    started = new Promise((resolve) => { onSpawn = resolve; });
+    proc.stderr.emit("data", Buffer.from("CUDA error: out of memory\n"));
+    proc.emit("close", 1);
+    await started;
+    fs.writeFileSync(outputPath, "1\n00:00:00,000 --> 00:00:01,000\nhi\n");
+    proc.emit("close", 0);
+    const result = await pending;
+    assert.equal(result.processingMode, "cpu");
+    assert.deepEqual(spawned.map((args) => args.includes("-ng")), [false, true]);
     assert.equal(fs.existsSync(lockPath), false);
   });
 });

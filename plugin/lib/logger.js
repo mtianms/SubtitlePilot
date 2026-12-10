@@ -15,6 +15,21 @@ const DEFAULT_LOG_LEVEL = LOG_LEVELS.INFO;
 
 // Current log level (can be changed via settings)
 let currentLogLevel = DEFAULT_LOG_LEVEL;
+// The panel registers a sink so backend warnings and errors reach System Logs, not only DevTools.
+let sink = null;
+
+function notify(level, message) {
+  if (!sink) return;
+  try {
+    sink(level, message);
+  } catch (e) {
+    console.error(formatMessage("ERROR", `Log sink failed: ${e.message}`));
+  }
+}
+
+function setSink(fn) {
+  sink = typeof fn === "function" ? fn : null;
+}
 
 /**
  * Format log message with timestamp and level
@@ -39,6 +54,7 @@ function error(message, err = null) {
     if (err && err.stack) {
       console.error(err.stack);
     }
+    notify("error", err && err.message ? `${message}: ${err.message}` : message);
   }
 }
 
@@ -49,6 +65,7 @@ function error(message, err = null) {
 function warn(message) {
   if (currentLogLevel >= LOG_LEVELS.WARN) {
     console.warn(formatMessage("WARN", message));
+    notify("warn", message);
   }
 }
 
@@ -59,6 +76,7 @@ function warn(message) {
 function info(message) {
   if (currentLogLevel >= LOG_LEVELS.INFO) {
     console.log(formatMessage("INFO", message));
+    notify("info", message);
   }
 }
 
@@ -69,6 +87,7 @@ function info(message) {
 function debug(message) {
   if (currentLogLevel >= LOG_LEVELS.DEBUG) {
     console.log(formatMessage("DEBUG", message));
+    notify("debug", message);
   }
 }
 
@@ -96,5 +115,6 @@ module.exports = {
   info,
   debug,
   setVerboseEnabled,
+  setSink,
   getLogLevel,
 };

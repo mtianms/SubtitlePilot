@@ -13,6 +13,7 @@
   // Load the Direct API module
   let DirectAPI = null;
   let apiReady = false;
+  let apiLoadError = "";
 
   // Improved path detection and loading
   try {
@@ -88,42 +89,11 @@
     if (apiLoaded) {
       apiReady = true;
     } else {
-      console.error(
-        "[SubtitlePilot] Failed to load DirectAPI. Last Error:",
-        lastError,
-      );
-      // Show error effectively on UI since logs fail
-      setTimeout(() => {
-        const logContainer = document.getElementById("log-container");
-        if (logContainer) {
-          const errDiv = document.createElement("div");
-          errDiv.style.cssText = "color:red; background:#330000; padding:10px;";
-
-          const strong = document.createElement("strong");
-          strong.textContent = "CRITICAL ERROR:";
-
-          const br1 = document.createElement("br");
-          const msg1 = document.createTextNode("Failed to load lib/api.js");
-          const br2 = document.createElement("br");
-          const msg2 = document.createTextNode(`Path: ${extPath}`);
-          const br3 = document.createElement("br");
-          const msg3 = document.createTextNode(
-            `Error: ${lastError ? lastError.message : "Unknown"}`,
-          );
-
-          errDiv.appendChild(strong);
-          errDiv.appendChild(br1);
-          errDiv.appendChild(msg1);
-          errDiv.appendChild(br2);
-          errDiv.appendChild(msg2);
-          errDiv.appendChild(br3);
-          errDiv.appendChild(msg3);
-
-          logContainer.appendChild(errDiv);
-        }
-      }, 1000);
+      apiLoadError = `Failed to load lib/api.js from ${extPath || "an unknown path"}: ${lastError ? lastError.message : "unknown error"}`;
+      console.error("[SubtitlePilot]", apiLoadError);
     }
   } catch (e) {
+    apiLoadError = `Plugin loader error: ${e.message}`;
     console.error("[SubtitlePilot] Critical Loader Error:", e);
     console.error(e.stack);
   }
@@ -163,6 +133,12 @@
     operationInProgress: false,
     isExporting: false,
     cancelRequested: false,
+    downloadingModel: null,
+    cancelling: false,
+    lastSequenceContext: null,
+    captionedSequenceIds: new Set(),
+    jobStartedAt: 0,
+    processingMode: "",
     controlsDisabled: false,
     lastProgress: { percent: -1, message: "" },
   };
@@ -180,12 +156,12 @@
     // Header
     serverIndicator: document.getElementById("server-indicator"),
     serverStatusText: document.getElementById("server-status-text"),
+    statusBtn: document.getElementById("status-btn"),
     settingsBtn: document.getElementById("settings-btn"),
 
     // Settings Modal
     settingsModal: document.getElementById("settings-modal"),
     closeModalBtn: document.getElementById("close-modal-btn"),
-    modelsListContainer: document.getElementById("models-list-container"),
     modelsList: document.getElementById("models-list"),
     modelsTotalSize: document.getElementById("models-total-size"),
     deleteModelsBtn: document.getElementById("delete-models-btn"),
@@ -209,6 +185,7 @@
     formatterRemoveCapitalizationToggle: document.getElementById(
       "formatter-remove-capitalization-toggle",
     ),
+    formatterCaseOriginal: document.getElementById("formatter-case-original"),
 
     // Confirm Dialog
     confirmDialog: document.getElementById("confirm-dialog"),
@@ -232,11 +209,20 @@
     transcribeBtn: document.getElementById("transcribe-btn"),
     cancelBtn: document.getElementById("cancel-btn"),
     progressStatus: document.getElementById("progress-status"),
+    progressBar: document.getElementById("progress-bar"),
+    panelNotice: document.getElementById("panel-notice"),
+    panelNoticeText: document.getElementById("panel-notice-text"),
+    panelNoticeAction: document.getElementById("panel-notice-action"),
+    appHeader: document.getElementById("app-header"),
+    transcribeFooter: document.getElementById("transcribe-footer"),
+    sequenceInfo: document.getElementById("sequence-info"),
+    panelNoticeClose: document.getElementById("panel-notice-close"),
 
     // Log
     logContainer: document.getElementById("log-container"),
-    maxWordsSlider: document.getElementById("max-words-slider"),
-    maxWordsValue: document.getElementById("max-words-value"),
+    maxCharsSlider: document.getElementById("max-chars-slider"),
+    maxCharsValue: document.getElementById("max-chars-value"),
+    vocabularyInput: document.getElementById("vocabulary-input"),
     clearLogBtn: document.getElementById("clear-log-btn"),
   };
 
@@ -285,6 +271,62 @@
     elements.serverStatusText.className = state.modelReady
       ? "status-text online"
       : "status-text offline";
+  }
+
+  let noticeAction = null;
+
+  // Results stay visible in the panel; System Logs keep the technical detail.
+  function showNotice(message, type = "info", action = null) {
+    elements.panelNotice.className = `panel-notice ${type}`;
+    elements.panelNoticeText.textContent = message;
+    noticeAction = action ? action.run : null;
+    elements.panelNoticeAction.textContent = action ? action.label : "";
+    elements.panelNoticeAction.classList.toggle("hidden", !action);
+    elements.panelNoticeClose.classList.remove("hidden");
+  }
+
+  function clearNotice() {
+    elements.panelNotice.className = "panel-notice is-empty";
+    elements.panelNoticeText.textContent = "";
+    elements.panelNoticeAction.classList.add("hidden");
+    elements.panelNoticeClose.classList.add("hidden");
+    noticeAction = null;
+  }
+
+  function getModelLabel(modelKey) {
+    const option = findDropdownOption(elements.modelOptions, modelKey);
+    const name = option?.querySelector(".option-name")?.textContent || modelKey;
+    const size = option?.querySelector(".option-size")?.textContent || "";
+    return `${name} ${size}`.trim();
+  }
+
+  // Raw bridge/Whisper messages stay in the log; the panel says what to do next.
+  const ERROR_HINTS = [
+    [/no active sequence/i, "Open a sequence in the Timeline, then try again."],
+    [/save (your|the) project|invalid premiere project path/i, "Save the Premiere project (Ctrl+S), then try again."],
+    [/export audio|audio export|export file not created/i, "Premiere could not export the sequence audio. Check that the sequence has audio, then try again."],
+    [/timed out/i, "Premiere did not respond in time. Try again; if it keeps happening, restart Premiere."],
+    [/bridge|script loading/i, "SubtitlePilot could not talk to Premiere. Open Settings and run Check Setup."],
+    [/model storage is busy/i, "Another SubtitlePilot panel is using the models. Try again when it finishes."],
+    [/is not downloaded|corrupt/i, "The model file is missing or damaged. Download the model again."],
+  ];
+
+  function describeError(message) {
+    const hint = ERROR_HINTS.find(([pattern]) => pattern.test(message));
+    return hint ? hint[1] : message;
+  }
+
+  function revealFile(filePath) {
+    try {
+      const child = require("child_process").spawn("explorer.exe", [`/select,"${filePath}"`], {
+        detached: true,
+        windowsVerbatimArguments: true,
+      });
+      child.on("error", (error) => log(`Could not open the SRT folder: ${error.message}`, "warning"));
+      child.unref();
+    } catch (error) {
+      log(`Could not open the SRT folder: ${error.message}`, "warning");
+    }
   }
 
   // ========================================================================
@@ -414,6 +456,17 @@
       elements.formatterRemoveCapitalizationToggle.checked =
         safeOptions.removeCapitalization;
     }
+    if (elements.formatterCaseOriginal) {
+      elements.formatterCaseOriginal.checked =
+        !safeOptions.capitalizeSentences && !safeOptions.removeCapitalization;
+    }
+  }
+
+  function setMaxCharsUI(value) {
+    const chars = Number.isInteger(value) && value >= 20 && value <= 60 ? value : 42;
+    elements.maxCharsSlider.value = chars;
+    elements.maxCharsValue.textContent = String(chars);
+    elements.maxCharsSlider.setAttribute("aria-valuetext", `${chars} characters per line`);
   }
 
   function toJsxString(value) {
@@ -915,8 +968,14 @@
     } else {
       elements.deviceSelector.classList.add("disabled");
       elements.deviceSelector.classList.add("hidden");
-      if (elements.deviceAutoLabel)
+      if (elements.deviceAutoLabel) {
         elements.deviceAutoLabel.classList.remove("hidden");
+        elements.deviceAutoLabel.textContent = !state.gpuAvailabilityKnown
+          ? "Auto (detecting…)"
+          : state.gpuAvailable && state.cudaAvailable
+            ? "Auto: GPU (CUDA)"
+            : "Auto: CPU (no CUDA GPU found)";
+      }
       state.selectedDevice = "auto";
     }
 
@@ -1023,9 +1082,12 @@
       mutations.forEach((mutation) => {
         if (mutation.attributeName === "class") {
           if (dropdown.classList.contains("open")) {
-            // Dropdown opened - clear the previous search without stealing focus.
             searchInput.value = "";
             searchInput.dispatchEvent(new Event("input"));
+            // Let typing filter at once, unless arrow keys already moved focus to an option.
+            if (!optionsContainer.contains(document.activeElement)) {
+              searchInput.focus();
+            }
           }
         }
       });
@@ -1212,6 +1274,22 @@
       elements.deviceSelector.setAttribute("aria-disabled", String(disabled));
       updateDeviceSelectorState();
     }
+    // Job options are read at different stages of a job, so lock them while one runs;
+    // a failed startup leaves them editable.
+    const jobRunning = disabled && (state.operationInProgress || Boolean(state.downloadingModel));
+    [
+      elements.formatterRemovePunctuationToggle,
+      elements.formatterCaseOriginal,
+      elements.formatterCapitalizeToggle,
+      elements.formatterRemoveCapitalizationToggle,
+      elements.maxCharsSlider,
+      elements.vocabularyInput,
+      elements.useInOutToggle,
+      elements.saveSrtToggle,
+      elements.manualDeviceToggle,
+    ].forEach((control) => {
+      if (control) control.disabled = jobRunning;
+    });
   }
 
   /**
@@ -1224,42 +1302,51 @@
    */
   function setButtonState(btnState, text = null) {
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
+    let label = text;
 
     switch (btnState) {
       case "transcribing":
         elements.transcribeBtn.disabled = true;
         elements.transcribeBtn.classList.add("loading");
-        if (btnText) btnText.textContent = text || "Transcribing...";
+        label = state.cancelling ? "Cancelling…" : text || "Transcribing...";
         elements.cancelBtn.classList.remove("hidden");
         setControlsDisabled(true);
         break;
-      case "ready":
-        elements.transcribeBtn.disabled =
-          !state.apiReady ||
-          !state.setupComplete ||
-          !state.startupReady ||
-          !state.modelReady;
+      case "ready": {
+        const canRun = state.apiReady && state.setupComplete && state.startupReady;
+        // A missing model turns the primary button into its download, so the next step is one click.
+        const needsModel = canRun && !state.modelReady;
+        elements.transcribeBtn.disabled = !canRun;
+        elements.transcribeBtn.dataset.action = needsModel ? "download" : "transcribe";
         elements.transcribeBtn.classList.remove("loading");
-        if (btnText) {
-          btnText.textContent = elements.transcribeBtn.disabled
-            ? text || (state.modelReady ? "Preparing..." : "Download model first")
+        label = !canRun
+          ? text || "Preparing..."
+          : needsModel
+            ? `Download ${getModelLabel(state.selectedModel)}`
             : "Transcribe Sequence";
-        }
         elements.cancelBtn.classList.add("hidden");
         setControlsDisabled(false);
         break;
+      }
       case "disabled":
         elements.transcribeBtn.disabled = true;
         elements.transcribeBtn.classList.remove("loading");
-        if (btnText) btnText.textContent = text || "Transcribe Sequence";
+        label = text || "Transcribe Sequence";
         elements.cancelBtn.classList.add("hidden");
         setControlsDisabled(true);
         break;
     }
+    if (btnText) btnText.textContent = label;
+
+    if (btnState !== "transcribing") {
+      setProgressBar(null);
+      state.cancelling = false;
+      elements.cancelBtn.disabled = false;
+      elements.cancelBtn.textContent = "Cancel";
+    }
 
     if (elements.progressStatus) {
-      elements.progressStatus.textContent =
-        btnState === "ready" ? "" : text || btnText?.textContent || "";
+      elements.progressStatus.textContent = btnState === "ready" ? "" : label || "";
     }
   }
 
@@ -1274,19 +1361,27 @@
 
     const totalSeconds = Math.ceil(remainingMs / 1000);
     if (totalSeconds < 10) return "finishing";
-    if (totalSeconds < 60) return `~${totalSeconds}s left`;
+    if (totalSeconds < 60) return `~${totalSeconds}s`;
 
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
     if (minutes < 10 && seconds >= 10) {
-      return `~${minutes}m ${seconds}s left`;
+      return `~${minutes}m ${seconds}s`;
     }
-    return `~${minutes}m left`;
+    return `~${minutes}m`;
   }
 
   function getProgressDisplayMessage(message, meta = null) {
     const etaLabel = meta ? formatEta(meta.remainingMs) : "";
     return etaLabel ? `${message} · ${etaLabel}` : message;
+  }
+
+  function setProgressBar(percent) {
+    if (!elements.progressBar) return;
+    const value = percent === null ? NaN : Number(percent);
+    const known = Number.isFinite(value) && value >= 0;
+    elements.progressBar.classList.toggle("hidden", !known);
+    if (known) elements.progressBar.value = Math.min(100, value);
   }
 
   function updateProgressUI(percent, message, meta = null) {
@@ -1295,10 +1390,13 @@
     if (elements.progressStatus) {
       elements.progressStatus.textContent = displayMessage;
     }
+    // The bar mirrors the percentage in the text; stages without one show no bar.
+    setProgressBar(meta && meta.phase === "transcribing" ? meta.progress : null);
+    if (meta && meta.processingMode) state.processingMode = meta.processingMode;
 
     // Update transcribe button with progress
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
-    if (btnText && state.currentJobId) {
+    if (btnText && state.currentJobId && !state.cancelling) {
       if (btnText.textContent !== displayMessage) {
         btnText.textContent = displayMessage;
       }
@@ -1344,6 +1442,9 @@
 
     state.operationInProgress = true;
     state.cancelRequested = false;
+    clearNotice();
+    state.jobStartedAt = Date.now();
+    state.processingMode = "";
 
     let pendingAudioPath = null;
 
@@ -1371,6 +1472,13 @@
       const projectPath = sequenceContext.projectPath;
       if (!projectPath) {
         throw new Error("Please save your project first.");
+      }
+      renderSequenceInfo(sequenceContext);
+      if (hasPreviousCaptions(sequenceContext) && !(await showConfirmDialog(
+        "Add Another Caption Track?",
+        `"${sequenceName}" already has captions from SubtitlePilot. Transcribing again adds a new caption track; delete the old one in the Timeline if you no longer need it. Continue?`,
+      ))) {
+        throw new Error("Transcription cancelled");
       }
 
       state.isExporting = true;
@@ -1408,14 +1516,16 @@
       }, sequenceContext);
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
-      if (!message.toLowerCase().includes("cancelled")) {
+      if (message.toLowerCase().includes("cancelled")) {
+        showNotice("Transcription cancelled.", "info");
+      } else {
         if (message.toLowerCase().includes("is not downloaded")) {
           state.modelReady = false;
           updateModelAvailabilityUI();
           refreshModelUIs(true);
         }
-        log("Transcription failed", "error");
-        logVerbose(message);
+        log(`Transcription failed: ${message}`, "error");
+        showNotice(`Transcription failed. ${describeError(message)}`, "error");
       }
     } finally {
       cleanupTemporaryAudio(pendingAudioPath);
@@ -1520,6 +1630,94 @@
       return JSON.parse(result || "{}");
     } catch (error) {
       throw new Error("Premiere returned an invalid active sequence context.");
+    }
+  }
+
+  function formatClock(seconds) {
+    const value = Number(seconds);
+    if (!Number.isFinite(value) || value < 0) return "";
+    const total = Math.round(value);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = String(total % 60).padStart(2, "0");
+    return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+  }
+
+  // Mirrors getExportRangeMetadata so the panel names exactly the range that will be exported.
+  function describeRange(range) {
+    const info = range || {};
+    const full = formatClock(info.fullDurationSeconds);
+    const coversAll = info.hasInOut && Number(info.inPointSeconds) <= 0 &&
+      Math.abs(Number(info.outPointSeconds) - Number(info.fullDurationSeconds)) < 0.5;
+    if (!state.useInOutRange || !info.hasInOut || coversAll) {
+      const note = state.useInOutRange && !info.hasInOut ? ", no In/Out set" : "";
+      return `Full sequence${full ? ` ${full}` : ""}${note}`;
+    }
+    return `In/Out ${formatClock(info.inPointSeconds)}–${formatClock(info.outPointSeconds)} (${formatClock(info.durationSeconds)})`;
+  }
+
+  function describeJob() {
+    const device = { cuda: "GPU", cpu: "CPU" }[state.processingMode] || "";
+    const elapsed = state.jobStartedAt ? (Date.now() - state.jobStartedAt) / 1000 : NaN;
+    return [device, formatClock(elapsed)].filter(Boolean).join(" · ");
+  }
+
+  function renderSequenceInfo(context) {
+    state.lastSequenceContext = context;
+    if (!elements.sequenceInfo || !context) return;
+    let text;
+    let warning = true;
+    if (context.error) text = "Could not read the active sequence from Premiere.";
+    else if (!context.success || !context.sequenceName) text = "No active sequence. Open one in the Timeline.";
+    else if (!context.projectPath) text = `${context.sequenceName}: save the project before transcribing.`;
+    else {
+      text = `${context.sequenceName} · ${describeRange(context.range)}`;
+      warning = false;
+    }
+    elements.sequenceInfo.textContent = text;
+    elements.sequenceInfo.classList.toggle("warning", warning);
+    elements.sequenceInfo.classList.remove("hidden");
+  }
+
+  let sequenceInfoPending = false;
+
+  // Premiere sends CEP panels no sequence-change event, so this runs when the user returns to the panel.
+  async function refreshSequenceInfo() {
+    if (sequenceInfoPending || !state.apiReady || !state.startupReady || state.operationInProgress) return;
+    sequenceInfoPending = true;
+    try {
+      renderSequenceInfo(await getActiveSequenceContext());
+    } catch (error) {
+      logVerbose(`Sequence info unavailable: ${error.message}`);
+      renderSequenceInfo({ success: false, error: true });
+    } finally {
+      sequenceInfoPending = false;
+    }
+  }
+
+  function getOutputLocation(projectPath, sequenceName) {
+    const normalizedPath = projectPath.replace(/\\/g, "/");
+    const lastSlash = normalizedPath.lastIndexOf("/");
+    if (lastSlash <= 0) {
+      throw new Error("Invalid Premiere project path. Please save the project first.");
+    }
+    return {
+      outputDir: require("path").join(normalizedPath.substring(0, lastSlash), "SubtitlePilot"),
+      outputBaseName: sanitizeFileName(sequenceName).slice(0, 80),
+    };
+  }
+
+  // Each run adds another caption track, so ask before stacking a second set on the same sequence.
+  function hasPreviousCaptions(context) {
+    if (state.captionedSequenceIds.has(context.sequenceId)) return true;
+    try {
+      const { outputDir, outputBaseName } = getOutputLocation(context.projectPath, context.sequenceName);
+      const escaped = outputBaseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const previous = new RegExp(`^${escaped}_\\d+\\.srt$`);
+      return require("fs").readdirSync(outputDir).some((file) => previous.test(file));
+    } catch (error) {
+      if (error.code !== "ENOENT") logVerbose(`Previous caption check skipped: ${error.message}`);
+      return false;
     }
   }
 
@@ -1774,32 +1972,32 @@
       setButtonState("transcribing");
       state.lastProgress = { percent: -1, message: "" };
 
-      const normalizedPath = projectPath.replace(/\\/g, "/");
-      const lastSlash = normalizedPath.lastIndexOf("/");
-      if (lastSlash <= 0) {
-        throw new Error("Invalid Premiere project path. Please save the project first.");
-      }
-      const projectDir = normalizedPath.substring(0, lastSlash);
-      const outputDir = path.join(projectDir, "SubtitlePilot");
-      fs.mkdirSync(outputDir, { recursive: true });
-      const outputBaseName = sanitizeFileName(sequenceName).slice(0, 80);
+      const { outputDir, outputBaseName } = getOutputLocation(projectPath, sequenceName);
 
       let outputPath;
-      for (let version = 1; ; version++) {
-        outputPath = path.join(outputDir, `${outputBaseName}_${version}.srt`);
-        if (fs.existsSync(outputPath)) continue;
-        const lockPath = `${outputPath}.lock`;
-        try {
-          fs.writeFileSync(lockPath, reservationToken, { flag: "wx" });
-        } catch (error) {
-          if (error.code === "EEXIST") continue;
-          throw error;
+      if (state.saveSrtEnabled) {
+        fs.mkdirSync(outputDir, { recursive: true });
+        for (let version = 1; ; version++) {
+          outputPath = path.join(outputDir, `${outputBaseName}_${version}.srt`);
+          if (fs.existsSync(outputPath)) continue;
+          const lockPath = `${outputPath}.lock`;
+          try {
+            fs.writeFileSync(lockPath, reservationToken, { flag: "wx" });
+          } catch (error) {
+            if (error.code === "EEXIST") continue;
+            throw error;
+          }
+          outputLockPath = lockPath;
+          // Recheck after claiming; never overwrite an output that appeared meanwhile.
+          if (!fs.existsSync(outputPath)) break;
+          releaseSrtReservation(outputLockPath, reservationToken);
+          outputLockPath = null;
         }
-        outputLockPath = lockPath;
-        // Recheck after claiming; never overwrite an output that appeared meanwhile.
-        if (!fs.existsSync(outputPath)) break;
-        releaseSrtReservation(outputLockPath, reservationToken);
-        outputLockPath = null;
+      } else {
+        // Keep SRT file off: nothing is written next to the project unless the import fails.
+        const tempDir = DirectAPI.getPaths().tempDir;
+        fs.mkdirSync(tempDir, { recursive: true });
+        outputPath = path.join(tempDir, `${outputBaseName}_${reservationToken.slice(0, 12)}.srt`);
       }
 
       state.currentJobId = "active";
@@ -1813,7 +2011,8 @@
           // 'auto' means let the system decide (prefer GPU if available)
           // 'gpu' means force GPU, 'cpu' means force CPU
           useGpu: getEffectiveDevice() !== "cpu",
-          maxWords: parseInt(elements.maxWordsSlider.value, 10), // 0 means Auto
+          maxChars: parseInt(elements.maxCharsSlider.value, 10),
+          prompt: String((elements.vocabularyInput && elements.vocabularyInput.value) || "").trim(),
           formatterOptions: getFormatterOptionsFromUI(),
           maxSubtitleEndTime: Number.isFinite(
             Number(exportMeta.maxSubtitleEndTime),
@@ -1872,26 +2071,97 @@
       sequenceContext,
     );
 
+    let srtPath = result.srtPath;
+    const onTimeline = Boolean(importResult && importResult.success && importResult.mode === "track");
     if (!saveSrtEnabled) {
-      // Only delete once Premiere dropped its bin reference to the file.
-      if (importResult && importResult.success && importResult.mode === "track" && importResult.cleanupResult === "removed") {
-        cleanupTemporarySrt(result.srtPath);
-      } else {
-        logVerbose(
-          "SRT cleanup skipped because captions were not added to the timeline",
-        );
+      if (onTimeline && importResult.cleanupResult === "removed") {
+        cleanupTemporarySrt(srtPath);
+      } else if (!onTimeline) {
+        // Captions did not reach the timeline, so the user still needs the file to import it.
+        srtPath = rescueSrt(srtPath, sequenceContext);
+        logVerbose("SRT kept because captions were not added to the timeline");
       }
+    }
+
+    const captions = `${result.subtitleCount} caption${result.subtitleCount === 1 ? "" : "s"}`;
+    const detectedLanguage = state.selectedLanguage === "auto" && result.detectedLanguage
+      ? findDropdownOption(elements.languageOptions, result.detectedLanguage)?.textContent.trim() || result.detectedLanguage
+      : "";
+    const details = [describeRange(sequenceContext && sequenceContext.range), detectedLanguage, describeJob()]
+      .filter(Boolean)
+      .join(" · ");
+    // Files parked in the plugin temp folder are not the user's to browse.
+    const showFile = require("fs").existsSync(srtPath) && !isInTempDir(srtPath)
+      ? { label: "Show SRT", run: () => revealFile(srtPath) }
+      : null;
+    if (onTimeline) {
+      if (sequenceContext && sequenceContext.sequenceId) {
+        state.captionedSequenceIds.add(sequenceContext.sequenceId);
+      }
+      showNotice(`Done: ${captions} added to the timeline (${details}).`, "success", showFile);
+    } else if (importResult && importResult.success) {
+      showNotice(
+        `${captions} created and imported to the Project panel, but not added to the timeline. Drag the SRT item onto the sequence to add it.`,
+        "warning",
+        showFile,
+      );
+    } else {
+      showNotice(
+        `${captions} created, but Premiere could not import them. Import the SRT manually with File > Import.`,
+        "warning",
+        showFile,
+      );
     }
   }
 
+  function isInTempDir(filePath) {
+    const path = require("path");
+    const same = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+    return same(path.dirname(path.resolve(filePath)), path.resolve(DirectAPI.getPaths().tempDir));
+  }
+
+  // With Keep SRT file off the SRT is written to the plugin temp folder; when the captions did not reach
+  // the timeline, copy it next to the project like a kept SRT so it can be imported by hand.
+  function rescueSrt(srtPath, sequenceContext) {
+    if (!isInTempDir(srtPath) || !sequenceContext || !sequenceContext.projectPath) return srtPath;
+    const fs = require("fs");
+    const path = require("path");
+    try {
+      const { outputDir, outputBaseName } = getOutputLocation(sequenceContext.projectPath, sequenceContext.sequenceName);
+      fs.mkdirSync(outputDir, { recursive: true });
+      for (let version = 1; ; version++) {
+        const target = path.join(outputDir, `${outputBaseName}_${version}.srt`);
+        if (fs.existsSync(`${target}.lock`)) continue;
+        try {
+          fs.copyFileSync(srtPath, target, fs.constants.COPYFILE_EXCL);
+          return target;
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+      }
+    } catch (error) {
+      log(`Could not copy the SRT next to the project: ${error.message}`, "warning");
+      return srtPath;
+    }
+  }
+
+  // Captions are built from the imported SRT. With Keep SRT file off, park the file in the plugin temp
+  // folder for a week instead of deleting it, so it can still be relinked if Premiere asks for it.
   function cleanupTemporarySrt(srtPath) {
     if (!srtPath) return;
     try {
       const fs = require("fs");
-      if (fs.existsSync(srtPath)) {
+      const path = require("path");
+      if (!fs.existsSync(srtPath) || isInTempDir(srtPath)) return;
+      const parked = path.join(DirectAPI.getPaths().tempDir, `${Date.now()}_${path.basename(srtPath)}`);
+      try {
+        fs.renameSync(srtPath, parked);
+      } catch (error) {
+        if (error.code !== "EXDEV") throw error;
+        fs.copyFileSync(srtPath, parked);
         fs.unlinkSync(srtPath);
-        logVerbose("SRT file removed (Save SRT disabled)");
       }
+      logVerbose(`SRT moved to ${parked} (Keep SRT file off)`);
     } catch (error) {
       log("Could not remove temporary SRT", "warning");
       logVerbose(error.message);
@@ -1911,7 +2181,25 @@
     }
   }
 
+  function showCancelling() {
+    state.cancelling = true;
+    elements.cancelBtn.disabled = true;
+    elements.cancelBtn.textContent = "Cancelling…";
+    const btnText = elements.transcribeBtn.querySelector(".btn-text");
+    if (btnText) btnText.textContent = "Cancelling…";
+    if (elements.progressStatus) elements.progressStatus.textContent = "Cancelling…";
+  }
+
   function cancelTranscription() {
+    if (state.downloadingModel) {
+      const modelKey = state.downloadingModel;
+      showCancelling();
+      Promise.resolve()
+        .then(() => DirectAPI.cancelModelDownload(modelKey))
+        .catch((error) => logVerbose(`Cancel signal failed: ${error.message}`));
+      return;
+    }
+    if (state.operationInProgress || state.isExporting || state.currentJobId) showCancelling();
     try {
       state.cancelRequested = true;
       if (DirectAPI) {
@@ -2223,30 +2511,38 @@
   /**
    * Refresh the downloaded models list in settings
    */
-  function refreshModelsList(modelsArg = null, signatureArg = "", force = false) {
-    if (!DirectAPI || !elements.modelsList) return;
+  function showModelsListMessage(message) {
+    while (elements.modelsList.firstChild) {
+      elements.modelsList.removeChild(elements.modelsList.firstChild);
+    }
+    const note = document.createElement("div");
+    note.className = "models-loading";
+    note.textContent = message;
+    elements.modelsList.appendChild(note);
+    elements.modelsTotalSize.textContent = "";
+    elements.deleteModelsBtn.disabled = true;
+  }
+
+  function refreshModelsList(models, signature, force = false, readError = null) {
+    if (!elements.modelsList) return;
+    if (!DirectAPI) {
+      showModelsListMessage(`Model storage unavailable. ${apiLoadError || "The plugin library did not load."}`);
+      return;
+    }
 
     try {
-      const models = modelsArg || getDownloadedModelsSnapshot();
-      const signature = signatureArg || buildModelListSignature(models);
-
       if (!force && signature === modelListSignature) {
         return;
       }
       modelListSignature = signature;
 
-      if (models.length === 0) {
-        // Hide the entire container when no models downloaded
-        if (elements.modelsListContainer) {
-          elements.modelsListContainer.style.display = "none";
-        }
-        elements.deleteModelsBtn.disabled = true;
+      if (readError) {
+        showModelsListMessage(`Could not read the models folder: ${readError.message}`);
         return;
       }
-
-      // Show the container when models exist
-      if (elements.modelsListContainer) {
-        elements.modelsListContainer.style.display = "";
+      if (models.length === 0) {
+        showModelsListMessage("No models downloaded yet. Download one from the Model list.");
+        return;
       }
 
       // Calculate total size
@@ -2321,11 +2617,7 @@
       });
     } catch (error) {
       logVerbose(`Error refreshing models list: ${error.message}`);
-      // Hide container on error too
-      if (elements.modelsListContainer) {
-        elements.modelsListContainer.style.display = "none";
-      }
-      elements.deleteModelsBtn.disabled = true;
+      showModelsListMessage(`Could not show downloaded models: ${error.message}`);
     }
   }
 
@@ -2339,7 +2631,7 @@
 
     const confirmed = await showConfirmDialog(
       `Delete ${modelName} Model`,
-      `This will delete the ${modelName} model (${modelItem.querySelector(".model-size").textContent}). It will be re-downloaded when needed. Continue?`,
+      `This will delete the ${modelName} model (${modelItem.querySelector(".model-size").textContent}). You can download it again from the Model list. Continue?`,
     );
 
     if (!confirmed || state.operationInProgress || state.controlsDisabled) return;
@@ -2391,11 +2683,15 @@
   let modelListSignature = "";
   let modelDropdownSignature = "";
 
-  function getDownloadedModelsSnapshot() {
+  function readDownloadedModels() {
     if (!DirectAPI) return [];
+    const models = DirectAPI.getDownloadedModels();
+    return Array.isArray(models) ? models : [];
+  }
+
+  function getDownloadedModelsSnapshot() {
     try {
-      const models = DirectAPI.getDownloadedModels();
-      return Array.isArray(models) ? models : [];
+      return readDownloadedModels();
     } catch (e) {
       logVerbose("Failed to read downloaded models: " + e.message);
       return [];
@@ -2417,68 +2713,36 @@
   }
 
   function refreshModelUIs(force = false) {
-    const models = getDownloadedModelsSnapshot();
-    const listSig = buildModelListSignature(models);
-    const dropdownSig = buildModelDropdownSignature(models);
-    refreshModelsList(models, listSig, force);
-    updateModelDropdownIcons(models, dropdownSig, force);
+    let models = [];
+    let readError = null;
+    try {
+      models = readDownloadedModels();
+    } catch (error) {
+      readError = error;
+      logVerbose("Failed to read downloaded models: " + error.message);
+    }
+    const listSig = readError ? `error:${readError.message}` : buildModelListSignature(models);
+    refreshModelsList(models, listSig, force, readError);
+    updateModelDropdownIcons(models, buildModelDropdownSignature(models), force);
   }
 
   /**
-   * Download a specific model manually
+   * Download a specific model manually. The footer Cancel button cancels it (see cancelTranscription).
    */
-  async function downloadSpecificModel(modelKey, btnElement) {
-    // If loading, click means CANCEL
-    if (btnElement.classList.contains("loading")) {
-      btnElement.title = "Cancelling...";
-      btnElement.setAttribute("aria-label", `Cancelling ${modelKey} model download`);
-      try {
-        await DirectAPI.cancelModelDownload(modelKey);
-        log(`Cancelling download for ${modelKey}...`, "info");
-      } catch (e) {
-        logVerbose("Cancel signal failed: " + e.message);
-      }
-      return;
-    }
-    if (state.operationInProgress || state.controlsDisabled) return;
+  async function downloadSpecificModel(modelKey) {
+    if (state.operationInProgress || state.controlsDisabled || state.downloadingModel) return;
+    const label = getModelLabel(modelKey);
 
-    // --- UI SETUP START ---
-    // Temporary cancel handler for this download (non-destructive)
-    const cancelHandler = async (e) => {
-      e.preventDefault();
-      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-      logVerbose("Cancellation requested via button");
-      try {
-        await DirectAPI.cancelModelDownload(modelKey);
-      } catch (err) {
-        logVerbose(`Cancel signal failed: ${err.message}`);
-      }
-    };
-    elements.cancelBtn.addEventListener("click", cancelHandler, true);
-
-    // Use helper to set "Loading/Transcribing" state with custom text
-    // This shows the spinner and the Cancel button on the main UI
+    state.downloadingModel = modelKey;
+    clearNotice();
     setButtonState("transcribing", "Downloading Model: 0%");
-
-    // Visual feedback (Dropdown Button)
-    btnElement.className = "option-btn loading";
-    btnElement.textContent = "";
-    btnElement.title = "Click to Cancel";
-    btnElement.setAttribute("aria-label", `Cancel ${modelKey} model download`);
-
+    setProgressBar(0);
     log(`Downloading ${modelKey} model...`, "info");
 
     try {
       await DirectAPI.downloadModel(modelKey, (percent) => {
-        // Update tooltip with progress
-        btnElement.title = `Downloading: ${percent}% (Click to Cancel)`;
-        btnElement.setAttribute(
-          "aria-label",
-          `Cancel ${modelKey} model download, ${percent}% complete`,
-        );
-
-        // Update Main Button via Helper
         setButtonState("transcribing", `Downloading Model: ${percent}%`);
+        setProgressBar(percent);
       });
 
       if (modelKey === state.selectedModel) {
@@ -2486,39 +2750,23 @@
         state.startupFailed = false;
         updateModelAvailabilityUI();
       }
-
       log(`${modelKey} model downloaded successfully!`, "success");
-
-      // Refresh UI
-      refreshModelUIs(true);
-
-      // Re-open dropdown so user can see the checkmark
-      const dropdown = document.getElementById("model-dropdown");
-      if (dropdown && !dropdown.classList.contains("open")) {
-        // Optional logic
-      }
+      showNotice(`${label} model downloaded.`, "success");
     } catch (error) {
-      // Check if cancelled
       if (
         (error.message && error.message.includes("cancelled")) ||
         error.code === "ABORT_ERR"
       ) {
         log("Download cancelled by user", "info");
+        showNotice(`${label} model download cancelled.`, "info");
       } else {
         log(`Failed to download model: ${error.message}`, "error");
+        showNotice(`${label} model download failed: ${error.message}`, "error");
       }
-
-      // Reset button state
-      btnElement.className = "option-btn download";
-      btnElement.innerHTML = ICONS.download;
-      btnElement.title = "Download Failed - Retry";
-      btnElement.setAttribute("aria-label", `Retry downloading ${modelKey} model`);
     } finally {
-      // Restore Main UI using Helper
-      setButtonState("ready"); // Resets text to "Transcribe Sequence" and hides Cancel btn
-
-      // Restore Cancel Handler
-      elements.cancelBtn.removeEventListener("click", cancelHandler, true);
+      state.downloadingModel = null;
+      setButtonState("ready");
+      refreshModelUIs(true);
     }
   }
 
@@ -2548,15 +2796,20 @@
         elements.modelOptions.querySelectorAll(".dropdown-option");
       options.forEach((option) => {
         const value = option.dataset.value;
+        const name = option.querySelector(".option-name")?.textContent || value;
+        const downloaded = downloadedKeys.has(value);
 
-        // Remove existing indicators/icons from the option container
-        const existingItems = option.querySelectorAll(
-          ".option-btn, .option-icon, .downloaded-indicator",
-        );
-        existingItems.forEach((el) => el.remove());
+        option
+          .querySelectorAll(".option-btn, .option-status")
+          .forEach((el) => el.remove());
 
-        // Add indicator if downloaded, or download button if not
-        if (downloadedKeys.has(value)) {
+        // Screen readers get the download state as option text; the icon is a mouse shortcut.
+        const status = document.createElement("span");
+        status.className = "option-status sr-only";
+        status.textContent = downloaded ? ", downloaded" : ", not downloaded";
+        option.appendChild(status);
+
+        if (downloaded) {
           const indicator = document.createElement("span");
           indicator.className = "option-btn downloaded";
           indicator.innerHTML = ICONS.check;
@@ -2564,23 +2817,18 @@
           indicator.setAttribute("aria-hidden", "true");
           option.appendChild(indicator);
         } else {
-          // Add download button for missing models
+          // Keyboard users download through the panel notice, so keep the listbox free of nested tab stops.
           const downloadBtn = document.createElement("button");
           downloadBtn.type = "button";
           downloadBtn.className = "option-btn download";
-          downloadBtn.innerHTML = ICONS.download; // Down arrow
-          downloadBtn.title = "Click to download model";
-          downloadBtn.setAttribute(
-            "aria-label",
-            `Download ${option.querySelector(".option-name")?.textContent || value} model`,
-          );
-
-          // Stop propagation to prevent selecting the option
+          downloadBtn.innerHTML = ICONS.download;
+          downloadBtn.title = `Download ${name} model`;
+          downloadBtn.tabIndex = -1;
+          downloadBtn.setAttribute("aria-hidden", "true");
           downloadBtn.onclick = (e) => {
             e.stopPropagation();
-            downloadSpecificModel(value, downloadBtn);
+            downloadSpecificModel(value);
           };
-
           option.appendChild(downloadBtn);
         }
       });
@@ -2653,7 +2901,7 @@
     if (state.operationInProgress || state.controlsDisabled) return;
     const confirmed = await showConfirmDialog(
       "Delete All AI Models",
-      "This will delete ALL downloaded AI models to free up disk space. They will be re-downloaded when needed. Continue?",
+      "This will delete ALL downloaded AI models to free up disk space. You can download them again from the Model list. Continue?",
     );
 
     if (!confirmed || state.operationInProgress || state.controlsDisabled) return;
@@ -2694,14 +2942,19 @@
     }
   }
 
+  // Startup failures leave controls disabled, but the models folder must stay fixable from Settings.
+  function isModelStorageBusy() {
+    return state.operationInProgress || Boolean(state.downloadingModel) || Boolean(state.currentJobId);
+  }
+
   function updateModelsDirUI() {
     if (!DirectAPI || !elements.modelsDirPath) return;
-    const { modelsDir, defaultModelsDir } = DirectAPI.getPaths();
-    elements.modelsDirPath.textContent = modelsDir;
+    const { modelsDir, defaultModelsDir, modelsDirWarning } = DirectAPI.getPaths();
+    elements.modelsDirPath.textContent = modelsDirWarning || modelsDir;
     elements.modelsDirPath.title = modelsDir;
-    const busy = state.operationInProgress || state.controlsDisabled;
+    const busy = isModelStorageBusy();
     elements.changeModelsDirBtn.disabled = busy;
-    elements.resetModelsDirBtn.disabled = busy || modelsDir === defaultModelsDir;
+    elements.resetModelsDirBtn.disabled = busy || (modelsDir === defaultModelsDir && !modelsDirWarning);
   }
 
   function pickModelsFolder(initialPath) {
@@ -2710,22 +2963,22 @@
   }
 
   /**
-   * Switches the models folder. Existing models are deleted (not moved) after a warning.
+   * Switches the models folder; downloaded models move with it after a confirmation.
    * @param {boolean} reset - true restores the default folder
    */
   async function changeModelsDir(reset) {
-    if (!DirectAPI || state.operationInProgress || state.controlsDisabled) return;
-    const { modelsDir, defaultModelsDir } = DirectAPI.getPaths();
+    if (!DirectAPI || isModelStorageBusy()) return;
+    const { modelsDir, defaultModelsDir, modelsDirWarning } = DirectAPI.getPaths();
     const target = reset ? "" : pickModelsFolder(modelsDir);
-    // Nothing to change: skip the delete warning entirely.
+    // Nothing to change: skip the confirmation entirely.
     const sameDir = (a, b) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
-    if (reset ? sameDir(modelsDir, defaultModelsDir) : !target || sameDir(require("path").resolve(target), modelsDir)) return;
+    if (reset ? sameDir(modelsDir, defaultModelsDir) && !modelsDirWarning : !target || sameDir(require("path").resolve(target), modelsDir)) return;
 
     const confirmed = await showConfirmDialog(
       reset ? "Reset Models Location" : "Change Models Location",
-      "All downloaded AI models in the current folder will be DELETED and must be downloaded again in the new location. Continue?",
+      "Downloaded AI models will be moved to the new folder. Large models can take a while to move. Continue?",
     );
-    if (!confirmed || state.operationInProgress || state.controlsDisabled) return;
+    if (!confirmed || isModelStorageBusy()) return;
 
     state.operationInProgress = true;
     updateModelsDirUI();
@@ -2753,6 +3006,8 @@
       resetTranscribeUI();
       refreshModelUIs(true);
       updateModelsDirUI();
+      // A startup that failed on the old folder gets another chance with the new one.
+      if (state.startupFailed) initializeStartup();
     }
   }
 
@@ -2763,6 +3018,10 @@
   function initEventListeners() {
     // Settings
     elements.settingsBtn.addEventListener("click", openSettings);
+    elements.statusBtn.addEventListener("click", () => {
+      openSettings();
+      runDiagnostics();
+    });
     elements.closeModalBtn.addEventListener("click", closeSettings);
     elements.settingsModal.addEventListener("click", (e) => {
       if (e.target === elements.settingsModal) closeSettings();
@@ -2817,25 +3076,18 @@
       elements.useInOutToggle.addEventListener("change", (e) => {
       state.useInOutRange = e.target.checked;
         saveSetting("useInOutRange", state.useInOutRange);
+        renderSequenceInfo(state.lastSequenceContext);
       });
     }
     [
       elements.formatterRemovePunctuationToggle,
+      elements.formatterCaseOriginal,
       elements.formatterCapitalizeToggle,
       elements.formatterRemoveCapitalizationToggle,
     ].forEach((control) => {
       if (!control) return;
       control.addEventListener("change", () => {
-        if (control === elements.formatterCapitalizeToggle && control.checked) {
-          elements.formatterRemoveCapitalizationToggle.checked = false;
-        } else if (
-          control === elements.formatterRemoveCapitalizationToggle &&
-          control.checked
-        ) {
-          elements.formatterCapitalizeToggle.checked = false;
-        }
         state.formatterOptions = getFormatterOptionsFromUI();
-        applyFormatterOptionsToUI(state.formatterOptions);
         saveSetting("formatterOptions", state.formatterOptions);
       });
     });
@@ -2843,22 +3095,53 @@
     // Initialize all custom dropdowns (Model, Language, Device)
     initAllDropdowns();
 
-    // Words Per Caption (debounced save to reduce disk writes)
-    if (elements.maxWordsSlider) {
-      const debouncedSaveMaxWords = debounce(
-        (val) => saveSetting("maxWords", val),
-        300,
-      );
-      elements.maxWordsSlider.addEventListener("input", (e) => {
+    // Characters per line (debounced save to reduce disk writes)
+    if (elements.maxCharsSlider) {
+      const debouncedSaveMaxChars = debounce((val) => saveSetting("maxChars", val), 300);
+      elements.maxCharsSlider.addEventListener("input", (e) => {
         const val = parseInt(e.target.value, 10);
-        elements.maxWordsValue.textContent = val === 0 ? "Auto" : val;
-        debouncedSaveMaxWords(val);
+        setMaxCharsUI(val);
+        debouncedSaveMaxChars(val);
       });
+    }
+    if (elements.vocabularyInput) {
+      const debouncedSaveVocabulary = debounce((val) => saveSetting("vocabulary", val), 500);
+      elements.vocabularyInput.addEventListener("input", (e) => debouncedSaveVocabulary(e.target.value));
     }
 
     // Transcription
-    elements.transcribeBtn.addEventListener("click", startTranscription);
+    elements.transcribeBtn.addEventListener("click", () => {
+      if (elements.transcribeBtn.dataset.action === "download") {
+        downloadSpecificModel(state.selectedModel);
+      } else {
+        startTranscription();
+      }
+    });
     elements.cancelBtn.addEventListener("click", cancelTranscription);
+    elements.panelNoticeAction.addEventListener("click", () => {
+      if (noticeAction) noticeAction();
+    });
+    elements.panelNoticeClose.addEventListener("click", () => {
+      clearNotice();
+      elements.transcribeBtn.focus();
+    });
+    window.addEventListener("focus", refreshSequenceInfo);
+    document.documentElement.addEventListener("mouseenter", refreshSequenceInfo);
+
+    // Keep keyboard focus clear of the sticky header and footer at small panel sizes.
+    document.addEventListener("focusin", (event) => {
+      const target = event.target;
+      if (
+        !elements.appShell.contains(target) ||
+        elements.appHeader.contains(target) ||
+        elements.transcribeFooter.contains(target)
+      ) return;
+      const rect = (target.closest("label") || target).getBoundingClientRect();
+      const below = rect.bottom + 8 - elements.transcribeFooter.getBoundingClientRect().top;
+      const above = elements.appHeader.getBoundingClientRect().bottom + 8 - rect.top;
+      if (below > 0) window.scrollBy(0, below);
+      else if (above > 0) window.scrollBy(0, -above);
+    });
     window.addEventListener("beforeunload", () => {
       try {
         if (DirectAPI) DirectAPI.cancelTranscription();
@@ -3010,10 +3293,11 @@
         }
       }
       applyFormatterOptionsToUI(settings.formatterOptions || state.formatterOptions);
-      if (settings.maxWords !== undefined) {
-        elements.maxWordsSlider.value = settings.maxWords;
-        elements.maxWordsValue.textContent =
-          settings.maxWords === 0 ? "Auto" : settings.maxWords;
+      if (settings.maxChars !== undefined) {
+        setMaxCharsUI(Number(settings.maxChars));
+      }
+      if (typeof settings.vocabulary === "string" && elements.vocabularyInput) {
+        elements.vocabularyInput.value = settings.vocabulary;
       }
       state.settingsLoaded = true;
       logVerbose("Settings loaded");
@@ -3051,6 +3335,7 @@
     prepareStartupLoading();
     updateStartupLoading("Starting plugin...");
 
+    clearNotice();
     let statusData = null;
 
     try {
@@ -3065,9 +3350,15 @@
       if (!statusData) throw new Error("Could not read plugin status");
 
       refreshModelUIs(true);
+      if (statusData.modelsDirWarning) showNotice(statusData.modelsDirWarning, "warning");
 
       if (!state.setupComplete) {
         updateStartupLoading("Whisper setup required");
+        showNotice(
+          "Whisper runtime is missing. Run setup.bat in the SubtitlePilot folder, then click Retry.",
+          "warning",
+          { label: "Retry", run: initializeStartup },
+        );
         return;
       }
 
@@ -3084,34 +3375,19 @@
       state.modelReady = Boolean(modelResult && modelResult.ready);
       refreshModelUIs(true);
 
-      if (!state.modelReady) {
-        const modelName = state.selectedModel;
-        updateStartupLoading(`Downloading ${modelName} model...`);
-        log(`Downloading ${modelName} model...`, "info");
-        try {
-          await DirectAPI.downloadModel(modelName, (percent) => {
-            const progress = Number.isFinite(percent) ? `: ${percent}%` : "...";
-            updateStartupLoading(`Downloading ${modelName} model${progress}`);
-          });
-          state.modelReady = true;
-          log(`${modelName} model downloaded successfully!`, "success");
-        } catch (error) {
-          // Don't block the panel: the model dropdown offers download with Cancel.
-          state.modelReady = false;
-          log(`${modelName} model download failed. Download it from the model dropdown.`, "error");
-          logVerbose(error.message);
-        }
-        refreshModelUIs(true);
-      }
-
       updateStartupLoading("Ready");
-      sweepStaleTempAudio();
+      sweepStaleTempFiles();
     } catch (error) {
       state.startupFailed = true;
       state.modelReady = false;
-      log("Startup check failed", "error");
-      logVerbose(error.message);
+      const reason = DirectAPI ? error.message : apiLoadError || error.message;
+      log(`Startup check failed: ${reason}`, "error");
       updateStartupLoading("Startup check failed");
+      showNotice(
+        `Startup failed: ${reason}`,
+        "error",
+        DirectAPI ? { label: "Retry", run: initializeStartup } : null,
+      );
 
       if (!statusData) updateUI(false);
     } finally {
@@ -3129,16 +3405,18 @@
       if (state.apiReady && state.setupComplete) {
         setButtonState("ready");
       } else {
-        setButtonState("disabled", "Setup required");
+        setButtonState("disabled", statusData ? "Setup required" : "Startup failed");
       }
+      refreshSequenceInfo();
     }
   }
 
-  // Other panels may still be using fresh WAVs, so only remove day-old leftovers.
-  function sweepStaleTempAudio() {
+  // Other panels may still be using fresh files, so only day-old WAVs and week-old parked SRTs go.
+  function sweepStaleTempFiles() {
     const fs = require("fs");
     const path = require("path");
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const day = 24 * 60 * 60 * 1000;
+    const maxAge = (name) => (name.endsWith("_audio.wav") ? day : name.endsWith(".srt") ? 7 * day : 0);
     let tempDir = "";
     let names = [];
     try {
@@ -3148,18 +3426,50 @@
       logVerbose(`Temp sweep skipped: ${error.message}`);
     }
     for (const name of names) {
-      if (!name.endsWith("_audio.wav")) continue;
+      if (!maxAge(name)) continue;
       const file = path.join(tempDir, name);
       try {
-        if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
+        if (fs.statSync(file).mtimeMs < Date.now() - maxAge(name)) fs.unlinkSync(file);
       } catch (error) {
-        logVerbose(`Could not remove stale temp audio ${name}: ${error.message}`);
+        logVerbose(`Could not remove stale temp file ${name}: ${error.message}`);
       }
     }
   }
 
+  // Follow Premiere's panel brightness; CEP reports the color and fires ThemeColorChanged.
+  function applyHostTheme() {
+    let color = null;
+    try {
+      const skin = new CSInterface().getHostEnvironment()?.appSkinInfo;
+      color = skin && skin.panelBackgroundColor && skin.panelBackgroundColor.color;
+    } catch (error) {
+      logVerbose(`Theme sync skipped: ${error.message}`);
+    }
+    if (!color) return;
+    const hex = `#${[color.red, color.green, color.blue]
+      .map((value) => Math.round(value).toString(16).padStart(2, "0"))
+      .join("")}`;
+    document.documentElement.style.setProperty("--bg-color", hex);
+    document.documentElement.style.setProperty("--bg-solid", hex);
+    document.body.classList.toggle(
+      "light-theme",
+      0.299 * color.red + 0.587 * color.green + 0.114 * color.blue > 128,
+    );
+  }
+
   function init() {
-    // Initialize event listeners
+    applyHostTheme();
+    new CSInterface().addEventListener("com.adobe.csxs.events.ThemeColorChanged", applyHostTheme);
+    if (DirectAPI && DirectAPI.setLogSink) {
+      // Backend warnings and errors reach System Logs; info and debug only with Verbose Logging.
+      DirectAPI.setLogSink((level, message) => {
+        if (level === "error" || level === "warn") {
+          appendLogEntry(message, level === "warn" ? "warning" : "error");
+        } else if (state.verboseLogging) {
+          appendLogEntry(message, "verbose");
+        }
+      });
+    }
     initEventListeners();
 
     // Let the loading screen paint before running filesystem/model checks.

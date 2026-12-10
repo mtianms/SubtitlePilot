@@ -24,49 +24,66 @@ test("parseTime handles malformed input", () => {
   assert.equal(srt.parseTime("not a time"), 0);
 });
 
-test("processSrtCaptions splits long blocks into balanced chunks", () => {
-  const srtContent = [
-    "1",
-    "00:00:00,000 --> 00:00:04,000",
-    "one two three four five six seven eight nine ten",
-  ].join("\n");
+const caption = (index, start, end, text) => `${index}\n${start} --> ${end}\n${text}`;
+const textOf = (block) => block.split("\n").slice(2);
 
-  const result = srt.processSrtCaptions(
-    srtContent,
-    4,
-    normalizeFormatterOptions({ removePunctuation: false }),
-  );
-  const blocks = result.split(/\n\s*\n/);
-  assert.equal(blocks.length, 3, "10 words / 4 = 3 chunks");
+test("layoutCaptions keeps a short segment as one caption", () => {
+  const input = caption(1, "00:00:00,000", "00:00:02,000", " short caption");
+  assert.equal(srt.layoutCaptions(input), caption(1, "00:00:00,000", "00:00:02,000", "short caption"));
+});
 
+test("layoutCaptions re-cuts a long segment into two-line captions with time shared by length", () => {
+  const text = "Saya akan pergi ke pasar besok pagi bersama ibu, lalu kami membeli sayur segar dan buah untuk makan malam keluarga kami.";
+  const blocks = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:10,000", text), { maxChars: 42 }).split("\n\n");
+  assert.equal(blocks.length, 2);
   for (const block of blocks) {
-    const textLine = block.split("\n").pop();
-    const words = textLine.split(" ").filter(Boolean);
-    assert.ok(words.length <= 4, `chunk should have <=4 words: ${textLine}`);
+    const lines = textOf(block);
+    assert.ok(lines.length <= 2, block);
+    assert.ok(lines.every((line) => line.length <= 42), block);
   }
+  assert.equal(blocks.map((block) => textOf(block).join(" ")).join(" "), text);
+  assert.match(blocks[0], /^1\n00:00:00,000 --> /);
+  assert.match(blocks[1], / --> 00:00:10,000\n/);
+  assert.match(textOf(blocks[0]).join(" "), /ibu,$/, "cuts after punctuation near the middle");
 });
 
-test("processSrtCaptions leaves short blocks untouched", () => {
-  const srtContent = [
-    "1",
-    "00:00:00,000 --> 00:00:01,000",
-    "short caption",
-  ].join("\n");
-
-  const result = srt.processSrtCaptions(
-    srtContent,
-    7,
-    normalizeFormatterOptions(),
-  );
-  assert.match(result, /short caption/);
-  assert.equal(result.split(/\n\s*\n/).length, 1);
+test("layoutCaptions gives short captions 5/6 s, removes overlaps, and closes flicker gaps", () => {
+  const input = [
+    caption(1, "00:00:00,000", "00:00:00,300", "Hi"),
+    caption(2, "00:00:02,000", "00:00:03,000", "There"),
+    caption(3, "00:00:03,100", "00:00:04,000", "Again"),
+    caption(4, "00:00:05,000", "00:00:07,000", "First"),
+    caption(5, "00:00:06,000", "00:00:08,000", "Second"),
+  ].join("\n\n");
+  assert.equal(srt.layoutCaptions(input), [
+    caption(1, "00:00:00,000", "00:00:00,833", "Hi"),
+    caption(2, "00:00:02,000", "00:00:03,100", "There"),
+    caption(3, "00:00:03,100", "00:00:04,000", "Again"),
+    caption(4, "00:00:05,000", "00:00:06,000", "First"),
+    caption(5, "00:00:06,000", "00:00:08,000", "Second"),
+  ].join("\n\n"));
 });
 
-test("normalizeSrtTextLines removes Unicode punctuation and separates dash-joined words", () => {
+test("layoutCaptions breaks scripts without spaces between characters", () => {
+  const result = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:03,000", "今日はとても良い天気ですね"), { maxChars: 20 });
+  const lines = textOf(result);
+  assert.equal(lines.length, 2);
+  assert.equal(lines.join(""), "今日はとても良い天気ですね");
+});
+
+test("normalizeSrtTextLines strips punctuation at word edges and splits dash-joined words", () => {
   const input = "7\n00:00:00,000 --> 00:00:02,000\n  Hello, world! (test). state-of-the-art kata\u2013sambung\u2011kata.  ";
   assert.equal(
     srt.normalizeSrtTextLines(input, normalizeFormatterOptions({ removePunctuation: true })),
-    "7\n00:00:00,000 --> 00:00:02,000\nHello world test state of the art kata sambung kata",
+    "7\n00:00:00,000 --> 00:00:02,000\nHello world test state-of-the-art kata sambung\u2011kata",
+  );
+});
+
+test("punctuation removal keeps marks that carry meaning inside numbers and words", () => {
+  const input = "1\n00:00:00,000 --> 00:00:02,000\nNaik 2,5% pukul 10:30. Anak-anak bilang \"don't\".";
+  assert.equal(
+    srt.normalizeSrtTextLines(input, normalizeFormatterOptions({ removePunctuation: true })),
+    "1\n00:00:00,000 --> 00:00:02,000\nNaik 2,5% pukul 10:30 Anak-anak bilang don't",
   );
 });
 
@@ -88,16 +105,14 @@ test("remove capitalization lowercases only sentence starts", () => {
     "1\n00:00:00,000 --> 00:00:04,000\nhello, John from New York. welcome back, John!",
   );
 
-  const split = srt.processSrtCaptions(
-    "1\n00:00:00,000 --> 00:00:06,000\nHello there. I met New York",
-    2,
-    normalizeFormatterOptions({ removeCapitalization: true }),
+  assert.equal(
+    srt.normalizeSrtTextLines(
+      "1\n00:00:00,000 --> 00:00:06,000\nHello there. I met New York. I'm fine",
+      normalizeFormatterOptions({ removePunctuation: false, removeCapitalization: true }),
+    ),
+    "1\n00:00:00,000 --> 00:00:06,000\nhello there. I met New York. I'm fine",
+    "English I is never lowercased",
   );
-  assert.equal(split, [
-    "1\n00:00:00,000 --> 00:00:02,000\nhello there",
-    "2\n00:00:02,000 --> 00:00:04,000\ni met",
-    "3\n00:00:04,000 --> 00:00:06,000\nNew York",
-  ].join("\n\n"));
   const continuedSentences = [
     "1\n00:00:00,000 --> 00:00:01,000\nWe met",
     "2\n00:00:01,000 --> 00:00:02,000\nNew York yesterday.",
@@ -116,23 +131,34 @@ test("remove capitalization lowercases only sentence starts", () => {
   );
 });
 
-test("processSrtCaptions applies punctuation and capitalization options to split text", () => {
-  const input = "1\n00:00:00,000 --> 00:00:04,000\nhello, world! goodbye, world!";
-  const cleaned = srt.processSrtCaptions(input, 2, normalizeFormatterOptions({
-    removePunctuation: true,
-    capitalizeSentences: true,
-  }));
-  assert.equal(cleaned, [
-    "1\n00:00:00,000 --> 00:00:02,000\nHello world",
-    "2\n00:00:02,000 --> 00:00:04,000\nGoodbye world",
-  ].join("\n\n"));
-  const preserved = srt.processSrtCaptions(input, 2, normalizeFormatterOptions({
-    removePunctuation: false,
-  }));
-  assert.equal(preserved, [
-    "1\n00:00:00,000 --> 00:00:02,000\nhello, world!",
-    "2\n00:00:02,000 --> 00:00:04,000\ngoodbye, world!",
-  ].join("\n\n"));
+test("capitalize applies only where a sentence starts, across captions", () => {
+  const input = [
+    "1\n00:00:00,000 --> 00:00:02,000\nhello, world! goodbye",
+    "2\n00:00:02,000 --> 00:00:04,000\nworld. see you",
+  ].join("\n\n");
+  assert.equal(
+    srt.normalizeSrtTextLines(input, normalizeFormatterOptions({ removePunctuation: true, capitalizeSentences: true })),
+    [
+      "1\n00:00:00,000 --> 00:00:02,000\nHello world Goodbye",
+      "2\n00:00:02,000 --> 00:00:04,000\nworld See you",
+    ].join("\n\n"),
+  );
+});
+
+test("removeHallucinations drops credit captions and trailing outros that Whisper invents", () => {
+  const input = [
+    "1\n00:00:00,000 --> 00:00:02,000\nTerima kasih telah menonton video kemarin, hari ini kita masak.",
+    "2\n00:00:02,000 --> 00:00:04,000\nTerima kasih sudah menonton.",
+    "3\n00:00:04,000 --> 00:00:06,000\nIni bagian terakhir.",
+    "4\n00:00:06,000 --> 00:00:08,000\nSubtitles by the Amara.org community",
+    "5\n00:00:30,000 --> 00:00:32,000\nTerima kasih telah menonton!",
+    "6\n00:00:40,000 --> 00:00:42,000\nThanks for watching",
+  ].join("\n\n");
+  assert.equal(srt.removeHallucinations(input), [
+    "1\n00:00:00,000 --> 00:00:02,000\nTerima kasih telah menonton video kemarin, hari ini kita masak.",
+    "2\n00:00:02,000 --> 00:00:04,000\nTerima kasih sudah menonton.",
+    "3\n00:00:04,000 --> 00:00:06,000\nIni bagian terakhir.",
+  ].join("\n\n"), "mid-video outros and longer sentences stay; trailing outros and credits go");
 });
 
 test("trimSrtToMaxEndTime caps and renumbers", () => {
@@ -245,4 +271,16 @@ test("countSrtFile agrees with the parser for numeric, invalid and empty records
     assert.equal(await srt.countSrtFile(file), srt.countSrtCaptions(content));
   }
   await assert.rejects(srt.countSrtFile(path.join(dir, "missing.srt")), { code: "ENOENT" });
+});
+
+test("captions emptied by punctuation removal are dropped and the rest renumbered", () => {
+  const input = [
+    "1\n00:00:00,000 --> 00:00:01,000\nHello.",
+    "2\n00:00:01,000 --> 00:00:02,000\n...",
+    "3\n00:00:02,000 --> 00:00:03,000\nBye.",
+  ].join("\n\n");
+  assert.equal(
+    srt.normalizeSrtTextLines(input, normalizeFormatterOptions({ removePunctuation: true })),
+    "1\n00:00:00,000 --> 00:00:01,000\nHello\n\n2\n00:00:02,000 --> 00:00:03,000\nBye",
+  );
 });

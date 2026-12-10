@@ -12,7 +12,6 @@ const { URL } = require("url");
 const logger = require("./logger");
 const {
   safeUnlink,
-  safeCloseStream,
   safeDestroyRequest,
   DOWNLOAD_CONFIG,
   MODEL_INFO,
@@ -47,117 +46,98 @@ const MODEL_URLS = {
     `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-medium.en.bin`,
   large:
     `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-large-v3.bin`,
-  "large-v3":
-    `https://huggingface.co/ggerganov/whisper.cpp/resolve/${MODEL_REVISION}/ggml-large-v3.bin`,
 };
 
 
 const modelDownloadPromises = new Map();
 
-// Active downloads for cancellation
+// Active model download jobs by id; a job survives retries so Cancel also works between attempts.
 const activeDownloads = new Map();
 
-/**
- * Cleanup download resources (DRY helper)
- * @param {object} download - Download object with request, file, destPath
- * @param {string|null} downloadId - Optional download ID to remove from activeDownloads
- * @param {boolean} rejectAsCancelled - Whether to reject the download promise as a user cancellation
- */
-function cleanupDownload(download, downloadId = null, rejectAsCancelled = false) {
-  if (download) {
-    download.cancelled = true;
-    safeDestroyRequest(download.request);
-    if (download.file && typeof download.file.once === "function") {
-      download.file.once("close", () => safeUnlink(download.destPath));
-    }
-    if (download.file && typeof download.file.destroy === "function") download.file.destroy();
-    safeCloseStream(download.file);
-    safeUnlink(download.destPath);
-    if (rejectAsCancelled && typeof download.reject === "function") {
-      const err = new Error("Download cancelled");
-      err.code = "ABORT_ERR";
-      download.reject(err);
-    }
-  }
-  if (downloadId) {
-    activeDownloads.delete(downloadId);
-  }
+const MB = 1024 * 1024;
+const MAX_DOWNLOAD_ATTEMPTS = 4;
+const RETRY_DELAY_MS = 2000;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function abortError() {
+  const err = new Error("Download cancelled");
+  err.code = "ABORT_ERR";
+  return err;
 }
 
 /**
- * Download a file with progress tracking
+ * Download a file with progress tracking, resuming from `resumeFrom` bytes when the server honors Range.
+ * Network failures reject with `error.resumable = true` and keep the partial file; anything else deletes it.
  * @param {string} url - URL to download from
  * @param {string} destPath - Destination file path
- * @param {function|null} onProgress - Progress callback (percent, downloadedMB, totalMB)
- * @param {string|null} downloadId - Optional ID for cancellation tracking
+ * @param {object} [options] - { onProgress, job, expectedSha256, redirectsRemaining, resumeFrom, resumeHash }
  * @returns {Promise<string>} Resolved with destination path
  */
-function downloadFile(
-  url,
-  destPath,
-  onProgress = null,
-  downloadId = null,
-  expectedSha256 = null,
-  redirectsRemaining = MAX_REDIRECTS,
-) {
+function downloadFile(url, destPath, options = {}) {
+  const {
+    onProgress = null,
+    job = null,
+    expectedSha256 = null,
+    redirectsRemaining = MAX_REDIRECTS,
+    resumeFrom = 0,
+    resumeHash = null,
+  } = options;
+
   return new Promise((resolve, reject) => {
     if (!isAllowedDownloadUrl(url)) {
       reject(new Error("Model download URL is not allowed"));
       return;
     }
-    const dir = path.dirname(destPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
 
+    let request = null;
+    let file = null;
+    let fileClosed = false;
+    let stopped = false;
     let settled = false;
+
+    // Waits for the write stream to close so callers can rename or delete the file safely on Windows.
     const settle = (err, value) => {
       if (settled) return;
       settled = true;
-      const finish = () => {
-        if (downloadId) activeDownloads.delete(downloadId);
-        if (err) reject(err);
-        else resolve(value);
-      };
-      if (file.closed) finish();
-      else file.once("close", finish);
+      const finish = () => (err ? reject(err) : resolve(value));
+      if (!file || fileClosed) {
+        finish();
+      } else {
+        file.once("close", finish);
+        file.destroy();
+      }
     };
 
-    const file = fs.createWriteStream(destPath);
-    const downloadState = {
-      request: null,
-      file,
-      destPath,
-      cancelled: false,
-      reject: (err) => settle(err),
-    };
-
-    const fail = (err) => {
-      if (downloadState.cancelled && err.code !== "ABORT_ERR") return;
-      cleanupDownload(downloadState, downloadId);
+    const fail = (err, resumable = false) => {
+      if (stopped) return;
+      stopped = true;
+      err.resumable = resumable;
+      safeDestroyRequest(request);
+      if (!resumable) {
+        if (file && !fileClosed) file.once("close", () => safeUnlink(destPath));
+        else safeUnlink(destPath);
+      }
       settle(err);
     };
 
-    file.on("error", (err) => {
-      if (downloadState.cancelled) return;
-      logger.error(`File write error: ${err.message}`, err);
-      fail(err);
-    });
-    let request;
+    if (job) job.cancelCurrent = () => fail(abortError());
+
     try {
-      request = https.get(
-      url,
-      {
-        headers: { "User-Agent": DOWNLOAD_CONFIG.USER_AGENT },
-        timeout: DOWNLOAD_CONFIG.TIMEOUT_MS,
-      },
-      (response) => {
+      const headers = { "User-Agent": DOWNLOAD_CONFIG.USER_AGENT };
+      if (resumeFrom > 0) headers.Range = `bytes=${resumeFrom}-`;
+      request = https.get(url, { headers, timeout: DOWNLOAD_CONFIG.TIMEOUT_MS }, (response) => {
+        if (stopped) {
+          response.resume();
+          return;
+        }
         if (REDIRECT_CODES.has(response.statusCode)) {
+          response.resume();
           if (redirectsRemaining <= 0) {
             fail(new Error("Too many redirects"));
             return;
           }
-          response.resume();
           if (!response.headers.location) {
             fail(new Error("Redirect response did not include a Location header"));
             return;
@@ -167,32 +147,40 @@ function downloadFile(
             fail(new Error("Model download redirected to an untrusted host"));
             return;
           }
-          file.once("close", () => {
-            safeUnlink(destPath);
-            if (downloadState.cancelled) return;
-            downloadFile(nextUrl, destPath, onProgress, downloadId, expectedSha256, redirectsRemaining - 1)
-              .then((value) => settle(null, value))
-              .catch(settle);
-          });
-          file.destroy();
+          stopped = true;
+          downloadFile(nextUrl, destPath, { ...options, redirectsRemaining: redirectsRemaining - 1 })
+            .then((value) => settle(null, value), (err) => settle(err));
           return;
         }
 
-        if (response.statusCode !== 200) {
+        const resumed = resumeFrom > 0 && response.statusCode === 206;
+        if (response.statusCode !== 200 && !resumed) {
+          response.resume();
           fail(new Error(`HTTP ${response.statusCode}`));
           return;
         }
 
-        const totalSize = parseInt(response.headers["content-length"], 10) || 0;
-        const responseSha256 = normalizeSha256(expectedSha256) || getResponseSha256(response.headers);
-        const hash = responseSha256 ? crypto.createHash("sha256") : null;
-        let downloadedSize = 0;
+        const offset = resumed ? resumeFrom : 0;
+        const contentLength = parseInt(response.headers["content-length"], 10) || 0;
+        const totalSize = contentLength ? contentLength + offset : 0;
+        const checksum = normalizeSha256(expectedSha256) || getResponseSha256(response.headers);
+        // A 200 reply to a Range request restarts the file, so the hash restarts with it.
+        const hash = checksum ? (resumed ? resumeHash : crypto.createHash("sha256")) : null;
         const maxSizeBytes = getMaxModelSizeBytes(expectedSha256);
         if (maxSizeBytes && totalSize > maxSizeBytes) {
           response.destroy();
           fail(new Error("Downloaded model exceeds the expected size limit"));
           return;
         }
+
+        let downloadedSize = offset;
+        let lastPercent = -1;
+        file = fs.createWriteStream(destPath, { flags: resumed ? "a" : "w" });
+        file.on("close", () => { fileClosed = true; });
+        file.on("error", (err) => {
+          logger.error(`File write error: ${err.message}`, err);
+          fail(err);
+        });
 
         response.on("data", (chunk) => {
           downloadedSize += chunk.length;
@@ -202,61 +190,85 @@ function downloadFile(
             return;
           }
           if (hash) hash.update(chunk);
-          if (onProgress && totalSize > 0) {
-            const percent = Math.round((downloadedSize / totalSize) * 100);
-            const downloadedMB = Math.round(downloadedSize / (1024 * 1024));
-            const totalMB = Math.round(totalSize / (1024 * 1024));
-            try {
-              onProgress(percent, downloadedMB, totalMB);
-            } catch (e) {
-              const err = new Error(`Progress callback failed: ${e.message}`);
-              err.cause = e;
-              fail(err);
-            }
+          if (!onProgress || totalSize <= 0) return;
+          const percent = Math.round((downloadedSize / totalSize) * 100);
+          // One callback per percent: per-chunk callbacks flooded the panel's UI thread.
+          if (percent === lastPercent) return;
+          lastPercent = percent;
+          try {
+            onProgress(percent, Math.round(downloadedSize / MB), Math.round(totalSize / MB));
+          } catch (e) {
+            const err = new Error(`Progress callback failed: ${e.message}`);
+            err.cause = e;
+            fail(err);
           }
         });
-        response.on("error", fail);
-
+        response.on("error", (err) => fail(err, true));
+        response.on("aborted", () => fail(new Error("Download interrupted"), true));
         response.pipe(file);
 
         file.on("finish", () => {
-          safeCloseStream(file);
+          if (stopped) return;
           if (totalSize > 0 && downloadedSize !== totalSize) {
-            fail(new Error("Downloaded file size did not match Content-Length"));
+            fail(new Error("Download interrupted before the file was complete"), true);
             return;
           }
-          if (hash && hash.digest("hex") !== responseSha256) {
+          if (hash && hash.digest("hex") !== checksum) {
             fail(new Error("Downloaded file checksum did not match the server checksum"));
             return;
           }
           logger.debug(`Download complete: ${destPath}`);
+          stopped = true;
           settle(null, destPath);
         });
-      },
-    );
+      });
     } catch (error) {
       fail(error);
       return;
     }
 
-    downloadState.request = request;
-
-    if (downloadId) {
-      activeDownloads.set(downloadId, downloadState);
-    }
-
     request.on("timeout", () => {
       logger.warn(`Download timeout: ${url}`);
-      fail(new Error("Download timeout"));
+      fail(new Error("Download timeout"), true);
     });
 
     request.on("error", (err) => {
-      if (downloadState.cancelled) return;
+      if (stopped) return;
       logger.error(`Download error: ${err.message}`, err);
-      fail(err);
+      fail(err, true);
     });
-
   });
+}
+
+function fileSize(filePath) {
+  try {
+    return fs.statSync(filePath).size;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function hashFile(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256");
+    fs.createReadStream(filePath)
+      .on("data", (chunk) => hash.update(chunk))
+      .on("error", reject)
+      .on("end", () => resolve(hash));
+  });
+}
+
+// Antivirus scanners briefly lock freshly written files on Windows.
+async function renameWithRetry(from, to, attempts = 10) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (e) {
+      if (attempt >= attempts || !["EPERM", "EBUSY", "EACCES"].includes(e.code)) throw e;
+      await delay(300 * attempt);
+    }
+  }
 }
 
 function normalizeSha256(value) {
@@ -348,31 +360,52 @@ async function downloadModelInternal(modelName, modelsDir, onProgress = null) {
   }
 
   logger.info(`Downloading model: ${modelName}`);
-  // Lock held: any existing .part for this model is a leftover from a crashed download.
+  // A stable .part name lets an interrupted download resume; other leftovers (old naming, crashed moves) go.
+  const tempModelPath = `${modelPath}.part`;
   const partPrefix = `ggml-${modelName}.bin.`;
   for (const file of fs.readdirSync(modelsDir)) {
-    if (file.startsWith(partPrefix) && file.endsWith(".part")) safeUnlink(path.join(modelsDir, file));
+    if (file.startsWith(partPrefix) && file.endsWith(".part") && file !== path.basename(tempModelPath)) {
+      safeUnlink(path.join(modelsDir, file));
+    }
   }
-  const tempModelPath = `${modelPath}.${process.pid}.${Date.now()}.part`;
 
+  const downloadId = `model-${modelName}`;
+  const job = { cancelled: false, cancelCurrent: null };
+  activeDownloads.set(downloadId, job);
   try {
-    await downloadFile(
-      url,
-      tempModelPath,
-      onProgress,
-      `model-${modelName}`,
-      MODEL_SHA256[modelName],
-    );
+    for (let attempt = 1; ; attempt++) {
+      if (job.cancelled) throw abortError();
+      const resumeFrom = fileSize(tempModelPath);
+      const resumeHash = resumeFrom > 0 ? await hashFile(tempModelPath) : null;
+      if (job.cancelled) throw abortError();
+      try {
+        await downloadFile(url, tempModelPath, {
+          onProgress,
+          job,
+          expectedSha256: MODEL_SHA256[modelName],
+          resumeFrom,
+          resumeHash,
+        });
+        break;
+      } catch (error) {
+        if (!error.resumable || job.cancelled || attempt >= MAX_DOWNLOAD_ATTEMPTS) throw error;
+        logger.warn(`Download interrupted (${error.message}); resuming, attempt ${attempt + 1} of ${MAX_DOWNLOAD_ATTEMPTS}`);
+        await delay(RETRY_DELAY_MS * attempt);
+      }
+    }
     if (!isModelSizeValid(tempModelPath, expectedSize)) {
       throw new Error("Downloaded model file is incomplete. Please retry.");
     }
 
     // Final path was validated (early return) or unlinked above, under the lock.
-    fs.renameSync(tempModelPath, modelPath);
+    await renameWithRetry(tempModelPath, modelPath);
     return modelPath;
   } catch (e) {
-    safeUnlink(tempModelPath);
+    // Keep an interrupted download so the next attempt resumes instead of starting over.
+    if (!e.resumable) safeUnlink(tempModelPath);
     throw e;
+  } finally {
+    activeDownloads.delete(downloadId);
   }
 }
 
@@ -398,26 +431,20 @@ async function isModelDownloaded(modelName, modelsDir, options = {}) {
  * @returns {boolean} True if download was cancelled
  */
 function cancelModelDownload(modelName) {
-  const downloadId = `model-${modelName}`;
-  if (activeDownloads.has(downloadId)) {
-    const download = activeDownloads.get(downloadId);
-    cleanupDownload(download, downloadId, true);
-    logger.info(`Download cancelled: ${modelName}`);
-    return true;
-  }
-  return false;
+  const job = activeDownloads.get(`model-${modelName}`);
+  if (!job) return false;
+  job.cancelled = true;
+  if (job.cancelCurrent) job.cancelCurrent();
+  logger.info(`Download cancelled: ${modelName}`);
+  return true;
 }
 
 /**
  * Cancel all active downloads
  */
 function cancelAllDownloads() {
-  const count = activeDownloads.size;
-  for (const [id, download] of activeDownloads) {
-    cleanupDownload(download, id, true);
-  }
-  if (count > 0) {
-    logger.info(`Cancelled ${count} download(s)`);
+  for (const id of [...activeDownloads.keys()]) {
+    cancelModelDownload(id.replace(/^model-/, ""));
   }
 }
 

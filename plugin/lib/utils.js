@@ -47,13 +47,15 @@ const MODEL_INFO = {
   medium: { name: "Medium", expectedSize: 1500 },
   "medium.en": { name: "Medium (English)", expectedSize: 1500 },
   large: { name: "Large", expectedSize: 3000 },
-  "large-v3": { name: "Large V3", expectedSize: 3000 },
 };
 
 /**
  * Valid model names for security validation
  */
 const VALID_MODELS = Object.keys(MODEL_INFO);
+
+// Whisper accepts an initial prompt of up to half its text context (~224 tokens); stay well inside it.
+const MAX_PROMPT_LENGTH = 400;
 
 // ============================================================================
 // FILE UTILITIES
@@ -181,15 +183,18 @@ function validateTranscribeOptions(options) {
     errors.push("language must be a string");
   }
 
-  if (options.maxWords !== undefined) {
-    // 0 is "Auto" (disabled splitting), so we allow it
-    if (
-      typeof options.maxWords !== "number" ||
-      options.maxWords < 0 ||
-      options.maxWords > 50
-    ) {
-      errors.push("maxWords must be a number between 1 and 50 (or 0 for Auto)");
-    }
+  if (
+    options.maxChars !== undefined &&
+    (!Number.isInteger(options.maxChars) || options.maxChars < 20 || options.maxChars > 60)
+  ) {
+    errors.push("maxChars must be an integer between 20 and 60");
+  }
+
+  if (
+    options.prompt !== undefined &&
+    (typeof options.prompt !== "string" || options.prompt.length > MAX_PROMPT_LENGTH)
+  ) {
+    errors.push(`prompt must be a string of at most ${MAX_PROMPT_LENGTH} characters`);
   }
 
   if (
@@ -244,7 +249,8 @@ function validateSettings(settings) {
     manualDevice: { type: "boolean" },
     saveSrt: { type: "boolean" },
     useInOutRange: { type: "boolean" },
-    maxWords: { type: "number", integer: true, min: 0, max: 50 },
+    maxChars: { type: "number", integer: true, min: 20, max: 60 },
+    vocabulary: { type: "string", maxLength: MAX_PROMPT_LENGTH },
     formatterOptions: { type: "object" },
     modelsDir: { type: "string", absolutePath: true }, // "" = default folder
   };
@@ -270,6 +276,11 @@ function validateSettings(settings) {
     // Allowed values check
     if (schema.allowed && !schema.allowed.includes(value)) {
       errors.push(`${key} must be one of: ${schema.allowed.join(", ")}`);
+      continue;
+    }
+
+    if (schema.maxLength !== undefined && value.length > schema.maxLength) {
+      errors.push(`${key} must be at most ${schema.maxLength} characters`);
       continue;
     }
 
@@ -392,13 +403,17 @@ function estimateAudioDuration(audioPath) {
   });
 }
 
+// Relative cost per model size around the single CPU/GPU factor used before (treated as Small).
+const MODEL_COST = { tiny: 0.25, base: 0.5, small: 1, medium: 2.5, large: 5 };
+
 /**
  * Calculate estimated processing time
  * @param {number} audioDuration - Audio duration in seconds
  * @param {string} processingType - 'cuda' or 'cpu'
+ * @param {string} [model] - Whisper model key
  * @returns {number} Estimated processing time in milliseconds
  */
-function estimateProcessingTime(audioDuration, processingType) {
+function estimateProcessingTime(audioDuration, processingType, model = "small") {
   if (audioDuration <= 0) {
     return TRANSCRIBE_CONFIG.DEFAULT_ESTIMATE_MS;
   }
@@ -407,8 +422,9 @@ function estimateProcessingTime(audioDuration, processingType) {
     processingType === "cuda"
       ? TRANSCRIBE_CONFIG.GPU_SPEED_FACTOR
       : TRANSCRIBE_CONFIG.CPU_SPEED_FACTOR;
+  const cost = MODEL_COST[String(model).replace(/\.en$/, "")] || 1;
 
-  return audioDuration * speedFactor * 1000;
+  return audioDuration * speedFactor * cost * 1000;
 }
 
 // ============================================================================

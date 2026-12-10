@@ -7,6 +7,7 @@
 
 const { spawn, exec } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const paths = require("./paths");
 const { getBestWhisperBinary } = require("./gpu-detect");
@@ -16,6 +17,7 @@ const {
   isModelDownloadedUnlocked,
 } = require("./model-storage");
 const logger = require("./logger");
+const { peakLevelsDb } = require("./audio-levels");
 const {
   validateTranscribeOptions,
   estimateAudioDuration,
@@ -26,7 +28,9 @@ const {
   MODEL_INFO,
 } = require("./utils");
 const {
-  processSrtCaptions,
+  layoutCaptions,
+  captionWindows,
+  removeHallucinations,
   normalizeSrtTextLines,
   trimSrtToMaxEndTime,
   removeDuplicateCaptions,
@@ -42,6 +46,31 @@ function appendLimited(buffer, chunk, maxBytes) {
   const next = buffer + chunk;
   if (next.length <= maxBytes) return next;
   return next.slice(next.length - maxBytes);
+}
+
+// Peak 50 ms loudness below this is room tone or digital silence, never speech.
+const SILENCE_DB = -45;
+// Whisper timestamps can be early or late, so the measured window is widened on both sides.
+const SILENCE_WINDOW_PAD_SECONDS = 0.5;
+
+// Per caption: true when the exported audio under it is silent, so its text was invented by Whisper.
+async function findSilentCaptions(audioPath, srtContent) {
+  try {
+    const windows = captionWindows(srtContent).map(({ start, end }) => ({
+      start: start - SILENCE_WINDOW_PAD_SECONDS,
+      end: end + SILENCE_WINDOW_PAD_SECONDS,
+    }));
+    const levels = await peakLevelsDb(audioPath, windows);
+    return levels ? levels.map((level) => level < SILENCE_DB) : null;
+  } catch (error) {
+    logger.warn(`Silence check skipped: ${error.message}`);
+    return null;
+  }
+}
+
+// whisper.cpp stops scaling past about 8 threads; leave one core for Premiere.
+function getThreadCount() {
+  return Math.min(8, Math.max(TRANSCRIBE_CONFIG.DEFAULT_THREADS, os.cpus().length - 1));
 }
 
 function getModelFingerprint(model) {
@@ -144,19 +173,20 @@ async function prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, o
  * @param {string} [options.model='base'] - Whisper model to use
  * @param {string} [options.language='auto'] - Language code or 'auto'
  * @param {boolean} [options.useGpu=true] - Whether to use GPU if available
- * @param {number} [options.maxWords=7] - Maximum words per caption
+ * @param {number} [options.maxChars=42] - Maximum characters per caption line
+ * @param {string} [options.prompt] - Names and terms Whisper should spell this way
  * @param {number} [options.maxSubtitleEndTime] - Maximum valid subtitle end time in seconds
  * @param {function} onProgress - Progress callback (percent, message)
  * @param {function} onStatus - Status message callback
  * @returns {Promise<object>} - Transcription result
  */
 async function transcribe(options, onProgress = null, onStatus = null) {
-  return withModelStorageLock(paths.MODELS_DIR, () =>
-    transcribeUnlocked(options, onProgress, onStatus),
+  return withModelStorageLock(paths.MODELS_DIR, (lock) =>
+    transcribeUnlocked(options, onProgress, onStatus, lock),
   );
 }
 
-async function transcribeUnlocked(options, onProgress, onStatus) {
+async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
   // Validate input options
   const validation = validateTranscribeOptions(options);
   if (!validation.valid) {
@@ -171,7 +201,8 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
     model = "base",
     language = "auto",
     useGpu = true,
-    maxWords = 7,
+    maxChars = 42,
+    prompt = "",
     formatterOptions = {},
     maxSubtitleEndTime = null,
   } = options;
@@ -268,7 +299,7 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       srtOutputPath,
       "-pp",
       "-t",
-      String(TRANSCRIBE_CONFIG.DEFAULT_THREADS),
+      String(getThreadCount()),
       "--max-context",
       "0",
       "--no-speech-thold",
@@ -278,8 +309,9 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       "--suppress-nst",
     ];
 
+    let processingMode = whisperBinary.type;
     // Force CPU mode if not using GPU (whisper.cpp will use CUDA by default if available)
-    if (whisperBinary.type === "cpu") {
+    if (processingMode === "cpu") {
       args.push("-ng"); // --no-gpu flag
     }
 
@@ -291,12 +323,13 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       args.push("-l", language);
     }
 
+    if (prompt.trim()) {
+      args.push("--prompt", prompt.trim());
+    }
+
     logger.debug(`Whisper args: ${args.join(" ")}`);
 
-    const estimatedMs = estimateProcessingTime(
-      audioDuration,
-      whisperBinary.type,
-    );
+    const estimatedMs = estimateProcessingTime(audioDuration, processingMode, model);
 
     logger.debug(
       `Audio duration estimate: ${audioDuration.toFixed(1)}s, Processing estimate: ${(estimatedMs / 1000).toFixed(1)}s`,
@@ -308,26 +341,26 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       elapsedMs: 0,
       estimatedTotalMs: estimatedMs,
       remainingMs: null,
-      processingMode: whisperBinary.type,
+      processingMode,
       audioDuration,
     });
     status("Starting transcription...");
     if (jobState.cancelled) throw new Error("Transcription cancelled");
 
-    await new Promise((resolve, reject) => {
-      const proc = spawn(whisperBinary.path, args, {
+    const runWhisper = (whisperArgs) => new Promise((resolve, reject) => {
+      const proc = spawn(whisperBinary.path, whisperArgs, {
         windowsHide: true,
         cwd: paths.BIN_DIR,
       });
 
       jobState.proc = proc;
       jobState.phase = "transcribing";
-
+      if (lock && proc.pid) lock.addPid(proc.pid);
       let stdout = "";
       let stderr = "";
       let currentProgress = 0;
       let whisperProgress = 0;
-      let smoothedTotalMs = estimatedMs;
+      let smoothedTotalMs = estimateProcessingTime(audioDuration, processingMode, model);
       let progressInterval = null;
       let settled = false;
       let processError = null;
@@ -365,9 +398,10 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
         const elapsed = Date.now() - startTime;
         const timeBasedProgress = Math.min(
           95,
-          Math.round((elapsed / estimatedMs) * 100),
+          Math.round((elapsed / estimateProcessingTime(audioDuration, processingMode, model)) * 100),
         );
-        const targetProgress = Math.max(timeBasedProgress, whisperProgress);
+        // Whisper's own progress wins once reported; the time estimate only covers the silent start.
+        const targetProgress = whisperProgress > 0 ? whisperProgress : timeBasedProgress;
 
         if (currentProgress < targetProgress) {
           currentProgress = Math.min(
@@ -396,7 +430,7 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
               elapsedMs,
               estimatedTotalMs: Math.round(smoothedTotalMs),
               remainingMs: Math.round(remainingMs),
-              processingMode: whisperBinary.type,
+              processingMode,
               audioDuration,
             });
           } catch (e) {
@@ -461,7 +495,8 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
           logger.info(`Transcription completed successfully: ${jobId}`);
           settleResolve({ success: true, stdout, stderr });
         } else {
-          const shortError = stderr.includes("out of memory")
+          const outOfMemory = /out of memory/i.test(stderr);
+          const shortError = outOfMemory
             ? "GPU out of memory - try CPU mode or smaller model"
             : "Transcription error";
           const lastLine = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop();
@@ -469,7 +504,9 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
             `Transcription failed: ${shortError}`,
             new Error(stderr.slice(-2000)),
           );
-          settleReject(new Error(lastLine ? `${shortError}: ${lastLine}` : shortError));
+          const failure = new Error(lastLine ? `${shortError}: ${lastLine}` : shortError);
+          if (outOfMemory && processingMode === "cuda") failure.code = "GPU_OOM";
+          settleReject(failure);
         }
       });
 
@@ -478,6 +515,20 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
         processError = err;
       });
     });
+
+    let whisperOutput;
+    try {
+      whisperOutput = await runWhisper(args);
+    } catch (error) {
+      // A model that does not fit in VRAM still runs on CPU; reuse the exported audio instead of failing.
+      if (error.code !== "GPU_OOM" || jobState.cancelled) throw error;
+      logger.warn("GPU ran out of memory; retrying on CPU");
+      status("GPU ran out of memory, retrying on CPU...");
+      processingMode = "cpu";
+      whisperOutput = await runWhisper([...args, "-ng"]);
+    }
+    const detectedMatch = /auto-detected language:\s*([a-z]{2,3})/i.exec(whisperOutput.stderr || "");
+    const detectedLanguage = detectedMatch ? detectedMatch[1].toLowerCase() : null;
 
     // Step 4: Verify output
     const finalSrtPath = srtOutputPath + ".srt";
@@ -489,7 +540,7 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       phase: "complete",
       progress: 100,
       remainingMs: 0,
-      processingMode: whisperBinary.type,
+      processingMode,
       audioDuration,
     });
     status("Transcription complete!");
@@ -511,57 +562,21 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       const originalSrtContent = srtContent;
       let shouldWriteSrt = false;
 
-      // Remove only identical timed records before formatting can erase text differences.
+      // Captions are re-cut from Whisper segments, kept inside the exported range, then formatted.
+      // Dedupe runs first so formatting cannot make different dialogue look identical.
       try {
-        const dedupedSrtContent = removeDuplicateCaptions(srtContent);
-        if (dedupedSrtContent !== srtContent) {
-          srtContent = dedupedSrtContent;
-          shouldWriteSrt = true;
-          logger.debug("Duplicate captions removed");
+        srtContent = removeDuplicateCaptions(srtContent);
+        srtContent = removeHallucinations(srtContent, await findSilentCaptions(audioPath, srtContent));
+        srtContent = layoutCaptions(srtContent, { maxChars });
+        if (effectiveMaxSubtitleEndTime && effectiveMaxSubtitleEndTime > 0) {
+          srtContent = trimSrtToMaxEndTime(srtContent, effectiveMaxSubtitleEndTime);
         }
-      } catch (dedupeErr) {
-        logger.warn(`Duplicate cleanup failed: ${dedupeErr.message}`);
-      }
-
-      // POST-PROCESSING: Clean text lines in a single pass to reduce memory churn.
-      try {
         srtContent = normalizeSrtTextLines(srtContent, formatter);
         shouldWriteSrt = true;
-        logger.debug("SRT text lines normalized");
-      } catch (cleanErr) {
-        logger.warn(`SRT text cleanup failed: ${cleanErr.message}`);
-      }
-
-      // POST-PROCESSING: Never keep captions beyond the exported timeline range.
-      if (effectiveMaxSubtitleEndTime && effectiveMaxSubtitleEndTime > 0) {
-        try {
-          const boundedSrtContent = trimSrtToMaxEndTime(
-            srtContent,
-            effectiveMaxSubtitleEndTime,
-          );
-          if (boundedSrtContent !== srtContent) {
-            srtContent = boundedSrtContent;
-            shouldWriteSrt = true;
-            logger.debug(
-              `SRT trimmed to timeline end: ${effectiveMaxSubtitleEndTime.toFixed(3)}s`,
-            );
-          }
-        } catch (timeTrimErr) {
-          logger.warn(`Timeline trim failed: ${timeTrimErr.message}`);
-        }
-      }
-
-      if (maxWords && maxWords > 0) {
-        try {
-          status("Refining captions...");
-          srtContent = processSrtCaptions(srtContent, maxWords, formatter);
-          shouldWriteSrt = true;
-          status("Captions optimized!");
-          logger.debug(`Captions split with maxWords: ${maxWords}`);
-        } catch (ppErr) {
-          logger.warn(`Post-processing failed: ${ppErr.message}`);
-          // Continue with original content if fails
-        }
+        logger.debug(`Captions laid out at ${maxChars} characters per line`);
+      } catch (layoutErr) {
+        logger.warn(`Caption post-processing failed; keeping Whisper output: ${layoutErr.message}`);
+        srtContent = originalSrtContent;
       }
 
       if (shouldWriteSrt && srtContent !== originalSrtContent) {
@@ -581,7 +596,8 @@ async function transcribeUnlocked(options, onProgress, onStatus) {
       subtitleCount,
       model,
       language,
-      processingMode: whisperBinary.type,
+      processingMode,
+      detectedLanguage,
     };
   } catch (error) {
     activeProcesses.delete(jobId);
