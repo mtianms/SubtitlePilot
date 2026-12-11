@@ -1,10 +1,7 @@
-<div align="center">
-  <h1>
-    <img src="./assets/logo.svg" width="44" height="44" alt="">
-    SubtitlePilot
-  </h1>
-</div>
-
+<p align="center">
+  <img src="./assets/logo.svg" width="96" alt="">
+<h1 align="center">SubtitlePilot</h1>
+</p>
 <p align="center">
   <strong>Turn spoken audio into captions without leaving Premiere Pro.</strong><br>
   SubtitlePilot runs whisper.cpp on your computer, so your audio never leaves your machine.
@@ -12,7 +9,7 @@
 
 <p align="center">
   <a href="#compatibility">Compatibility</a> ·
-  <a href="#install-on-windows">Install</a> ·
+  <a href="#install">Install</a> ·
   <a href="#create-your-first-captions">Create captions</a> ·
   <a href="#find-your-srt-file">Find your SRT</a> ·
   <a href="#choose-a-whisper-model">Choose a model</a> ·
@@ -20,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/preview.png" width="388" alt="SubtitlePilot panel with model and language selectors, subtitle formatting controls, and a Transcribe Sequence button">
+  <img src="./assets/preview.png" width="300" alt="SubtitlePilot panel with model and language selectors, subtitle formatting controls, and a Transcribe Sequence button">
 </p>
 
 ## Compatibility
@@ -31,7 +28,7 @@
 
 The ZXP package bundles the Whisper runtime. You still need an internet connection once to download a Whisper model before transcribing offline.
 
-## Install on Windows
+## Install
 
 1. Open [GitHub Releases](https://github.com/mtianms/SubtitlePilot/releases), pick a release, and download `SubtitlePilot-<version>-win-x64.zxp` under Assets (skip the Source code ZIP).
 2. Download and install the Windows version of [aescripts ZXP/UXP Installer](https://aescripts.com/learn/zxp-installer/).
