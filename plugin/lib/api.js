@@ -659,7 +659,7 @@ const DirectAPI = {
     const runtime = paths.getRuntimeStatus();
     return {
       status: "online",
-      version: "1.0.0",
+      version: "1.1.0",
       setup: {
         whisperInstalled: Boolean(runtime.whisperPath),
         isComplete: runtime.complete,

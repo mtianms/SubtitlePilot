@@ -112,7 +112,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     state, elements, startTranscription, cancelTranscription, handleExportResult,
     exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
     initDropdownKeyboard, loadSettings, initEventListeners,
-    renderSequenceInfo,
+    renderSequenceInfo, refreshSequenceInfo,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
     setConfirmation(fn) { showConfirmDialog = fn; }
@@ -214,6 +214,71 @@ test("sequence card shows the actual export scope and replaces stale details whe
   assert.equal(sequenceInfo.textContent, "Open one in the Timeline.");
   panel.renderSequenceInfo({ success: false, error: true });
   assert.equal(sequenceName.textContent, "Sequence unavailable");
+});
+
+test("Copy Log copies timestamped entries in order without clearing them", () => {
+  const panel = loadPanel();
+  panel.initEventListeners();
+  const { copyLogBtn, copyLogStatus, logContainer } = panel.elements;
+  const clipboard = [];
+  let selection;
+  const fields = new Set();
+  panel.document.createElement = () => ({
+    style: {},
+    select() { selection = this.value; },
+    remove() { fields.delete(this); },
+  });
+  panel.document.body = { appendChild: (field) => fields.add(field) };
+  panel.document.execCommand = (command) => {
+    assert.equal(command, "copy");
+    clipboard.push(selection);
+    return true;
+  };
+  const click = () => copyLogBtn.dispatchEvent({ type: "click" });
+
+  click();
+  assert.equal(copyLogStatus.textContent, "No logs to copy.");
+  assert.deepEqual(clipboard, []);
+
+  logContainer.children.push(
+    { textContent: "[15:15:25] ExtendScript loaded" },
+    { textContent: "[15:16:00] Transcription failed: café" },
+  );
+  click();
+  assert.deepEqual(clipboard, [
+    "[15:15:25] ExtendScript loaded\n[15:16:00] Transcription failed: café",
+  ]);
+  assert.equal(logContainer.children.length, 2);
+  assert.equal(copyLogStatus.textContent, "Log copied.");
+  assert.equal(copyLogBtn.focused, true);
+  assert.equal(fields.size, 0);
+
+  panel.document.execCommand = () => false;
+  click();
+  assert.match(copyLogStatus.textContent, /Could not copy/);
+  assert.equal(fields.size, 0);
+});
+
+test("idle sequence refresh updates the card without repeating successful bridge logs", async () => {
+  let sequenceName = "Main";
+  const panel = loadPanel({}, (script, callback) => {
+    callback(script.includes(".getActiveSequenceContext()")
+      ? JSON.stringify({ ...sequence, sequenceName })
+      : "OK");
+  });
+  panel.state.verboseLogging = true;
+  await panel.refreshSequenceInfo();
+  const { logContainer } = panel.elements;
+  assert.ok(logContainer.children.some(entry =>
+    entry.children.some(child => child.textContent === " ExtendScript loaded")
+  ));
+  const initialLogCount = logContainer.children.length;
+
+  sequenceName = "Cut 2";
+  await panel.refreshSequenceInfo();
+  await panel.refreshSequenceInfo();
+  assert.equal(panel.elements.sequenceName.textContent, "Cut 2");
+  assert.equal(logContainer.children.length, initialLogCount);
 });
 
 async function flush() {

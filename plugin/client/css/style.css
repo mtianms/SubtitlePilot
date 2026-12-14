@@ -452,6 +452,20 @@ input:focus-visible,
   margin: 12px 0 6px;
 }
 
+.log-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.copy-log-status {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.copy-log-status:not(:empty) {
+  margin-top: 6px;
+}
+
 .modal-content.modal-content-narrow {
   max-width: 330px;
 }

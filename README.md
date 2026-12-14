@@ -94,7 +94,7 @@ Models live in `%APPDATA%\SubtitlePilot\models` by default. To free disk space, 
 | The model won’t download | Check your connection and choose **Download** again. Interrupted downloads can resume; **Cancel** discards the partial file. |
 | The GPU isn’t detected | Update your NVIDIA driver or select CPU under **Settings → Manual Device Selection**. If the GPU runs out of memory, SubtitlePilot tries once more on the CPU. |
 | **Model storage is busy** | Wait for the download, transcription, or model operation in another panel to finish, then try again. |
-| The panel reports an error you can’t identify | Open **Settings → Diagnostics** to check the installation, or **System Logs** to see what failed. |
+| The panel reports an error you can’t identify | Open **Settings → Diagnostics** to check the installation, or use **Copy Log** under **System Logs** to copy the visible entries. Review them for local paths before sharing. |
 
 > [!WARNING]
 > If Premiere stops importing all media after a transcription, do not start another run. Save your project if you can, restart Premiere, and try importing a file without SubtitlePilot. Timing out in the panel does not stop an ExtendScript job still running inside Premiere.
@@ -130,6 +130,8 @@ Models live in `%APPDATA%\SubtitlePilot\models` by default. To free disk space, 
 ### Build the ZXP on GitHub
 
 In the GitHub repository, go to **Actions → Bundle ZXP → Run workflow**. When the run finishes, download **SubtitlePilot-ZXP-win-x64** under Artifacts and extract the `.zxp` from the ZIP. Artifacts expire after seven days. Each build signs the package with a fresh self-signed certificate and requires no repository secrets.
+
+For local testing on Windows, run `build-zxp.bat` from Command Prompt (or double-click it in Explorer). It requires Git and internet access. The builder shows each step, prints the verified package path in `dist\`, and waits for a key before closing. The local package is self-signed; use the workflow above for distribution builds with a signed timestamp and bundled runtime licenses.
 
 <details>
 <summary>Project layout, runtime, and checks</summary>

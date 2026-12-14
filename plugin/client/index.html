@@ -114,12 +114,14 @@
 
         <div class="log-header">
           <h3>System Logs</h3>
-          <button type="button" id="clear-log-btn" class="secondary-btn small-btn">
-            Clear
-          </button>
+          <div class="log-actions">
+            <button type="button" id="copy-log-btn" class="secondary-btn small-btn">Copy Log</button>
+            <button type="button" id="clear-log-btn" class="secondary-btn small-btn">Clear</button>
+          </div>
         </div>
         <div id="log-container" class="log-container" role="log" aria-live="polite"
           aria-relevant="additions text" aria-atomic="false"></div>
+        <div id="copy-log-status" class="copy-log-status" role="status"></div>
       </div>
     </div>
   </div>

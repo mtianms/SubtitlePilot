@@ -21,8 +21,7 @@ if exist "%BIN_DIR%\runtime.sha256" set /p INSTALLED_SHA256=<"%BIN_DIR%\runtime.
 call :validate_runtime "%BIN_DIR%" >nul 2>nul
 if not errorlevel 1 if /i "%INSTALLED_SHA256%"=="%RUNTIME_SHA256%" (
     echo Runtime already installed.
-    pause
-    exit /b 0
+    goto :success
 )
 
 if exist "%TEMP_DIR%" rmdir /s /q "%TEMP_DIR%"
@@ -61,52 +60,49 @@ if exist "%BACKUP_DIR%" rmdir /s /q "%BACKUP_DIR%"
 del "%ZIP_PATH%" >nul 2>nul
 
 echo Installation complete.
-pause
+
+:success
+if /i not "%~1"=="/nopause" pause
 exit /b 0
 
 :download_failed
 echo Download failed or produced an empty archive.
-pause
-exit /b 1
+goto :failure
 
 :extract_failed
 echo Extract failed. runtime.zip kept for debugging.
 if exist "%TEMP_DIR%" rmdir /s /q "%TEMP_DIR%"
-pause
-exit /b 1
+goto :failure
 
 :checksum_failed
 echo Runtime checksum verification failed. runtime.zip was not installed.
 if exist "%TEMP_DIR%" rmdir /s /q "%TEMP_DIR%"
-pause
-exit /b 1
+goto :failure
 
 :validation_failed
 echo Extracted runtime is incomplete. runtime.zip kept for debugging.
 if exist "%TEMP_DIR%" rmdir /s /q "%TEMP_DIR%"
-pause
-exit /b 1
+goto :failure
 
 :swap_failed
 echo Could not install runtime after validation.
 if exist "%TEMP_DIR%" rmdir /s /q "%TEMP_DIR%"
 if exist "%BACKUP_DIR%" if not exist "%BIN_DIR%" ren "%BACKUP_DIR%" "bin"
-pause
-exit /b 1
+goto :failure
 
 :backup_exists
 echo A previous runtime backup exists at "%BACKUP_DIR%". Resolve it before retrying.
-pause
-exit /b 1
+goto :failure
 
 :directory_failed
 echo Could not switch to the project directory.
-pause
-exit /b 1
+goto :failure
 
 :plugin_missing
 echo Plugin folder is missing or invalid: "%PLUGIN_DIR%"
-pause
+
+:failure
+if /i not "%~1"=="/nopause" pause
 exit /b 1
 
 :verify_sha256

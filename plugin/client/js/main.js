@@ -227,6 +227,8 @@
     formatSummary: document.getElementById("format-summary"),
     vocabularySummary: document.getElementById("vocabulary-summary"),
     clearLogBtn: document.getElementById("clear-log-btn"),
+    copyLogBtn: document.getElementById("copy-log-btn"),
+    copyLogStatus: document.getElementById("copy-log-status"),
   };
 
   let activeConfirmCancel = null;
@@ -551,6 +553,33 @@
    */
   function clearLog() {
     elements.logContainer.innerHTML = "";
+    elements.copyLogStatus.textContent = "";
+  }
+
+  function copyLog() {
+    const { logContainer, copyLogStatus } = elements;
+    if (!logContainer.children.length) {
+      copyLogStatus.textContent = "No logs to copy.";
+      return;
+    }
+
+    // CEP runs from a local page; a user-triggered copy works without the async Clipboard API.
+    const field = document.createElement("textarea");
+    field.value = Array.from(logContainer.children, (entry) => entry.textContent).join("\n");
+    field.readOnly = true;
+    field.style.position = "fixed";
+    field.style.opacity = "0";
+    document.body.appendChild(field);
+    try {
+      field.select();
+      if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+      copyLogStatus.textContent = "Log copied.";
+    } catch {
+      copyLogStatus.textContent = "Could not copy the log. Select and copy the text manually.";
+    } finally {
+      field.remove();
+      elements.copyLogBtn.focus({ preventScroll: true });
+    }
   }
 
   // ========================================================================
@@ -1590,7 +1619,6 @@
     };
 
     if (jsxLoadAttempted && (await verify())) {
-      logVerbose("ExtendScript still loaded");
       return true;
     }
 
@@ -3185,12 +3213,8 @@
         console.debug("[SubtitlePilot] Cleanup on unload failed", error);
       }
     });
-    // Clear Log Button
-    if (elements.clearLogBtn) {
-      elements.clearLogBtn.addEventListener("click", () => {
-        clearLog();
-      });
-    }
+    elements.clearLogBtn.addEventListener("click", clearLog);
+    elements.copyLogBtn.addEventListener("click", copyLog);
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
