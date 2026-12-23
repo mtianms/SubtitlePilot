@@ -72,6 +72,7 @@ withTempDir((dir) => {
     "ggml.dll",
     "ggml-base.dll",
     "ggml-cpu-x64.dll",
+    paths.VAD_MODEL,
   ]) {
     fs.writeFileSync(path.join(binDir, fileName), "runtime");
   }

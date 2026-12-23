@@ -11,7 +11,11 @@ const paths = require("./paths");
 const gpuDetect = require("./gpu-detect");
 const transcribeLib = require("./transcribe");
 const downloader = require("./downloader");
-const { withModelStorageLock, isModelSizeValid } = require("./model-storage");
+const {
+  withModelStorageLock,
+  isModelDownloadedUnlocked,
+  isModelSizeValid,
+} = require("./model-storage");
 const logger = require("./logger");
 const {
   validateSettings,
@@ -206,6 +210,15 @@ async function moveModelFiles(fromDir, toDir) {
     const target = path.join(toDir, file);
     try {
       if (fs.existsSync(target)) {
+        const modelKey = path.basename(file, ".bin").slice("ggml-".length);
+        const [sourceValid, targetValid] = await Promise.all([
+          isModelDownloadedUnlocked(modelKey, fromDir),
+          isModelDownloadedUnlocked(modelKey, toDir),
+        ]);
+        if (!sourceValid || !targetValid) {
+          leftBehind.push(file);
+          continue;
+        }
         await fs.promises.rm(source, { force: true });
         continue;
       }
@@ -253,10 +266,12 @@ async function changeModelsDir(dir) {
     ? target.toLowerCase() === oldDir.toLowerCase()
     : target === oldDir;
   const value = target.toLowerCase() === paths.DEFAULT_MODELS_DIR.toLowerCase() ? "" : target;
+  let settingsCommitted = false;
   const saveOrThrow = () => {
     if (!saveSettingsToFile({ modelsDir: value })) {
       throw new Error("Could not save settings. The models folder was not changed.");
     }
+    settingsCommitted = true;
   };
   if (sameDir) {
     // While falling back from an unreachable saved folder, the saved value still needs replacing.
@@ -291,6 +306,14 @@ async function changeModelsDir(dir) {
       }));
     }
   } catch (e) {
+    if (settingsCommitted) {
+      logger.error(`Models folder changed, but model migration was incomplete: ${e.message}`, e);
+      return {
+        success: true,
+        message: `Models folder changed to ${paths.MODELS_DIR}, but model cleanup did not finish: ${e.message}`,
+        modelsDir: paths.MODELS_DIR,
+      };
+    }
     return { success: false, message: e.message };
   }
   logger.info(`Models folder changed to ${paths.MODELS_DIR}`);
@@ -659,7 +682,7 @@ const DirectAPI = {
     const runtime = paths.getRuntimeStatus();
     return {
       status: "online",
-      version: "1.1.0",
+      version: "1.2.0",
       setup: {
         whisperInstalled: Boolean(runtime.whisperPath),
         isComplete: runtime.complete,

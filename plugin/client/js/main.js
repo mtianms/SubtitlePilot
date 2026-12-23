@@ -131,6 +131,7 @@
     gpuLogged: false,
     settingsLoaded: false,
     operationInProgress: false,
+    importingCaptions: false,
     isExporting: false,
     cancelRequested: false,
     downloadingModel: null,
@@ -500,6 +501,9 @@
   const EVAL_SCRIPT_TIMEOUT_MS = 30000;
   const EXPORT_EVAL_TIMEOUT_MS = 2 * 60 * 60 * 1000;
   const EXPORT_FILE_READY_TIMEOUT_MS = 5000;
+  const EXPORT_POLL_INTERVAL_MS = 250;
+  const EXPORT_HOST_WAIT_WARNING_MS = 15000;
+  const EXPORT_STALL_WARNING_MS = 60000;
 
   function isEvalScriptFailure(result) {
     return (
@@ -1089,39 +1093,44 @@
     const getAllOptions = () =>
       optionsContainer.querySelectorAll(".dropdown-option");
 
-    // Filter options based on search query
-    // Filter options based on search query (Debounced)
-    searchInput.addEventListener(
-      "input",
-      debounce((e) => {
-        const query = e.target.value.toLowerCase().trim();
-        const options = getAllOptions();
-        let hasVisible = false;
+    let filterTimer = null;
+    const filterOptions = () => {
+      const query = searchInput.value.toLowerCase().trim();
+      const options = getAllOptions();
+      let hasVisible = false;
 
-        options.forEach((opt) => {
-          const text = opt.textContent.toLowerCase();
-          const matches = query === "" || text.includes(query);
-          opt.style.display = matches ? "" : "none";
-          if (matches) hasVisible = true;
-        });
+      options.forEach((opt) => {
+        const text = opt.textContent.toLowerCase();
+        const matches = query === "" || text.includes(query);
+        opt.style.display = matches ? "" : "none";
+        if (matches) hasVisible = true;
+      });
 
-        // Show/hide no results message
-        let noResultsEl = optionsContainer.querySelector(
-          ".dropdown-no-results",
-        );
-        if (!hasVisible && query !== "") {
-          if (!noResultsEl) {
-            noResultsEl = document.createElement("div");
-            noResultsEl.className = "dropdown-no-results";
-            noResultsEl.textContent = "No results found";
-            optionsContainer.appendChild(noResultsEl);
-          }
-          noResultsEl.style.display = "";
-        } else if (noResultsEl) {
-          noResultsEl.style.display = "none";
+      // Show/hide no results message
+      let noResultsEl = optionsContainer.querySelector(
+        ".dropdown-no-results",
+      );
+      if (!hasVisible && query !== "") {
+        if (!noResultsEl) {
+          noResultsEl = document.createElement("div");
+          noResultsEl.className = "dropdown-no-results";
+          noResultsEl.textContent = "No results found";
+          optionsContainer.appendChild(noResultsEl);
         }
-      }, 150),
-    ); // 150ms delay
+        noResultsEl.style.display = "";
+      } else if (noResultsEl) {
+        noResultsEl.style.display = "none";
+      }
+    };
+    const filterNow = () => {
+      clearTimeout(filterTimer);
+      filterTimer = null;
+      filterOptions();
+    };
+    searchInput.addEventListener("input", () => {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(filterOptions, 150);
+    });
 
     // Prevent closing dropdown when clicking on search input
     searchInput.addEventListener("click", (e) => {
@@ -1134,7 +1143,7 @@
         if (mutation.attributeName === "class") {
           if (dropdown.classList.contains("open")) {
             searchInput.value = "";
-            searchInput.dispatchEvent(new Event("input"));
+            filterNow();
             // Let typing filter at once, unless arrow keys already moved focus to an option.
             if (!optionsContainer.contains(document.activeElement)) {
               searchInput.focus();
@@ -1151,10 +1160,11 @@
         e.stopPropagation();
         setDropdownOpen(dropdown, selectedEl, false);
         searchInput.value = "";
-        searchInput.dispatchEvent(new Event("input"));
+        filterNow();
         selectedEl.focus();
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
+        filterNow();
         const visibleOptions = Array.from(getAllOptions()).filter(
           (opt) => opt.style.display !== "none",
         );
@@ -1164,7 +1174,7 @@
         if (target) target.focus();
       } else if (e.key === "Enter") {
         e.preventDefault();
-        // Select first visible option
+        filterNow();
         const visibleOptions = Array.from(getAllOptions()).filter(
           (opt) => opt.style.display !== "none",
         );
@@ -1555,6 +1565,7 @@
         throw new Error("Failed to export audio from sequence.");
       }
 
+      logVerbose("Starting transcription after Premiere confirmed the audio export");
       await runTranscription(audioPath, projectPath, sequenceName, {
         maxSubtitleEndTime:
           exportResult && typeof exportResult === "object"
@@ -1698,7 +1709,8 @@
     const info = range || {};
     const full = formatClock(info.fullDurationSeconds);
     const coversAll = info.hasInOut && Number(info.inPointSeconds) <= 0 &&
-      Math.abs(Number(info.outPointSeconds) - Number(info.fullDurationSeconds)) < 0.5;
+      Number.isFinite(Number(info.fullDurationSeconds)) &&
+      Number(info.outPointSeconds) >= Number(info.fullDurationSeconds) - 0.001;
     if (!state.useInOutRange || !info.hasInOut || coversAll) {
       const note = state.useInOutRange && !info.hasInOut ? ", no In/Out set" : "";
       return `Full sequence${full ? ` ${full}` : ""}${note}`;
@@ -1830,30 +1842,167 @@
       const exportToken = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const exportBaseName = sanitizeFileName(sequenceName).slice(0, 80);
       outputWav = path.join(tempDir, `${exportBaseName}_${exportToken}_audio.wav`);
+      const markerPath = `${outputWav}.export.json`;
       if (fs.existsSync(outputWav)) fs.unlinkSync(outputWav);
 
       logVerbose("Exporting audio from sequence...");
       logVerbose(`Using Preset: ${safePresetArg}`);
       logVerbose(`Output: ${outputWav}`);
 
-      const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceId)}, ${toJsxString(projectPath)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}, ${useInOutRange ? "true" : "false"}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
-      let result;
+      const script = `(typeof $._PPP_ !== 'undefined' && $._PPP_.exportSequenceAudio) ? $._PPP_.exportSequenceAudio(${toJsxString(sequenceId)}, ${toJsxString(projectPath)}, ${toJsxString(outputWav)}, ${toJsxString(safePresetArg)}, ${useInOutRange ? "true" : "false"}, ${toJsxString(exportToken)}, ${toJsxString(markerPath)}) : JSON.stringify({ success: false, message: 'Premiere bridge not loaded' })`;
       try {
-        result = await evalScriptWithTimeout(csInterface, script, EXPORT_EVAL_TIMEOUT_MS);
-      } catch (error) {
-        log("Premiere export did not finish. Temporary audio was kept because Premiere may still be writing.", "error");
-        logVerbose(`${error.message} | ${outputWav}`);
-        return { success: false };
+        const result = await waitForExportCompletion(
+          csInterface,
+          script,
+          markerPath,
+          exportToken,
+          String(sequenceId),
+          outputWav,
+          fs,
+        );
+        return await new Promise((resolve) =>
+          handleExportResult(JSON.stringify(result), outputWav, fs, resolve, fallbackMeta),
+        );
+      } finally {
+        removeExportMarker(markerPath, fs);
       }
-
-      return new Promise((resolve) =>
-        handleExportResult(result, outputWav, fs, resolve, fallbackMeta),
-      );
     } catch (e) {
       log("Export preparation failed", "error");
       logVerbose(e.message);
       return { success: false, audioPath: outputWav };
     }
+  }
+
+  function parseExportHostResult(result) {
+    if (isEvalScriptFailure(result) || !result) return null;
+    try {
+      const data = JSON.parse(result);
+      return data && typeof data === "object" && typeof data.success === "boolean" ? data : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function readExportMarker(markerPath, fs, exportId, sequenceId, outputWav) {
+    try {
+      if (!fs.existsSync(markerPath)) return null;
+      const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+      const path = require("path");
+      if (
+        marker.exportId !== exportId ||
+        marker.sequenceId !== sequenceId ||
+        path.resolve(marker.outputPath).toLowerCase() !== path.resolve(outputWav).toLowerCase() ||
+        !marker.result ||
+        typeof marker.result.success !== "boolean"
+      ) return null;
+      return marker.result;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function removeExportMarker(markerPath, fs) {
+    for (const candidate of [markerPath, `${markerPath}.tmp`]) {
+      try {
+        if (fs.existsSync(candidate)) fs.unlinkSync(candidate);
+      } catch (e) {
+        logVerbose(`Could not remove export marker: ${e.message}`);
+      }
+    }
+  }
+
+  function waitForExportCompletion(csInterface, script, markerPath, exportId, sequenceId, outputWav, fs) {
+    const startedAt = Date.now();
+    let callbackData = null;
+    let callbackError = null;
+    let callbackErrorLogged = false;
+    let lastFileChangeAt = startedAt;
+    let lastFileSize = -1;
+    let lastFileMtime = -1;
+    let stableChecks = 0;
+    let wavReadyAt = null;
+    let hostWaitWarningShown = false;
+    let stallWarningShown = false;
+
+    return new Promise((resolve) => {
+      const poll = () => {
+        const markerResult = readExportMarker(markerPath, fs, exportId, sequenceId, outputWav);
+        if (markerResult) {
+          logVerbose(`Premiere export marker received after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+          resolve(markerResult);
+          return;
+        }
+        if (callbackData) {
+          logVerbose(`Premiere export callback received after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+          resolve(callbackData);
+          return;
+        }
+        if (callbackError && !callbackErrorLogged) {
+          callbackErrorLogged = true;
+          logVerbose(`Premiere callback was inconclusive; waiting for its completion marker: ${callbackError}`);
+        }
+
+        let stats = null;
+        try {
+          if (fs.existsSync(outputWav)) stats = fs.statSync(outputWav);
+        } catch (e) {
+          stats = null;
+        }
+        const now = Date.now();
+        if (stats) {
+          if (stats.size !== lastFileSize || stats.mtimeMs !== lastFileMtime) {
+            lastFileChangeAt = now;
+            lastFileSize = stats.size;
+            lastFileMtime = stats.mtimeMs;
+            stableChecks = 0;
+          } else {
+            stableChecks++;
+          }
+          if (!wavReadyAt && stableChecks >= 3 && getReadyFileStats(outputWav, fs)) {
+            wavReadyAt = now;
+            logVerbose(`WAV became valid and stable after ${((now - startedAt) / 1000).toFixed(1)}s`);
+          }
+        }
+
+        if (!state.cancelRequested && wavReadyAt && now - wavReadyAt >= EXPORT_HOST_WAIT_WARNING_MS) {
+          const label = "WAV ready · waiting for Premiere…";
+          const buttonText = elements.transcribeBtn.querySelector(".btn-text");
+          if (buttonText) buttonText.textContent = label;
+          if (elements.progressStatus) elements.progressStatus.textContent = label;
+          if (!hostWaitWarningShown) {
+            showNotice("The WAV is ready. SubtitlePilot is waiting for Premiere to confirm the export before transcribing.", "warning");
+            hostWaitWarningShown = true;
+          }
+        }
+        if (!state.cancelRequested && !stallWarningShown && now - lastFileChangeAt >= EXPORT_STALL_WARNING_MS) {
+          const label = "Premiere is still exporting…";
+          const buttonText = elements.transcribeBtn.querySelector(".btn-text");
+          if (buttonText) buttonText.textContent = label;
+          if (elements.progressStatus) elements.progressStatus.textContent = label;
+          showNotice(
+            wavReadyAt
+              ? "The WAV is ready but Premiere has not confirmed the export. The file is being kept; cancel will stop transcription after Premiere returns."
+              : "The audio file has stopped changing and Premiere has not confirmed the export. The file is being kept; cancel will stop transcription after Premiere returns.",
+            "warning",
+          );
+          stallWarningShown = true;
+        }
+        setTimeout(poll, EXPORT_POLL_INTERVAL_MS);
+      };
+
+      try {
+        csInterface.evalScript(script, (result) => {
+          callbackData = parseExportHostResult(result);
+          if (!callbackData) callbackError = isEvalScriptFailure(result) ? String(result) : "unrecognized host result";
+        });
+      } catch (error) {
+        callbackError = error && error.message ? error.message : String(error);
+        // evalScript threw before the host call was queued, so there is no export to await.
+        resolve({ success: false, message: `Premiere bridge error: ${callbackError}` });
+        return;
+      }
+      poll();
+    });
   }
   function formatMB(bytes) {
     return (bytes / 1024 / 1024).toFixed(2);
@@ -1863,13 +2012,16 @@
     try {
       if (!fs.existsSync(filePath)) return null;
       const stats = fs.statSync(filePath);
-      return stats.size > minBytes && isValidWavFile(filePath, fs, stats) ? stats : null;
+      const wavInfo = stats.size > minBytes ? getWavInfo(filePath, fs, stats) : null;
+      if (!wavInfo) return null;
+      stats.wavDurationSeconds = wavInfo.durationSeconds;
+      return stats;
     } catch (e) {
       return null;
     }
   }
 
-  function isValidWavFile(filePath, fs, stats) {
+  function getWavInfo(filePath, fs, stats) {
     let fd = null;
     try {
       const header = Buffer.alloc(12);
@@ -1881,7 +2033,40 @@
         return false;
       }
       const riffSize = header.readUInt32LE(4);
-      return !riffSize || riffSize === 0xffffffff || riffSize + 8 === stats.size;
+      if (riffSize !== 0 && riffSize !== 0xffffffff && riffSize + 8 !== stats.size) return false;
+
+      let offset = 12;
+      let format = null;
+      let dataBytes = 0;
+      while (offset + 8 <= stats.size) {
+        const chunkHeader = Buffer.alloc(8);
+        if (fs.readSync(fd, chunkHeader, 0, 8, offset) !== 8) return false;
+        const chunkSize = chunkHeader.readUInt32LE(4);
+        const body = offset + 8;
+        const available = stats.size - body;
+        if (chunkSize !== 0xffffffff && chunkSize > available) return false;
+        const size = chunkSize === 0xffffffff ? available : chunkSize;
+        const chunkName = chunkHeader.toString("ascii", 0, 4);
+        if (chunkName === "fmt ") {
+          if (size < 16) return false;
+          const fmt = Buffer.alloc(16);
+          if (fs.readSync(fd, fmt, 0, 16, body) !== 16) return false;
+          format = {
+            channels: fmt.readUInt16LE(2),
+            sampleRate: fmt.readUInt32LE(4),
+            blockAlign: fmt.readUInt16LE(12),
+          };
+        } else if (chunkName === "data") {
+          dataBytes = size;
+        }
+        if (chunkSize === 0xffffffff) break;
+        offset = body + size + (size % 2);
+        if (format && dataBytes) break;
+      }
+      if (!(format && format.channels && format.sampleRate && format.blockAlign && dataBytes >= format.blockAlign)) {
+        return null;
+      }
+      return { durationSeconds: dataBytes / (format.blockAlign * format.sampleRate) };
     } catch (e) {
       return false;
     } finally {
@@ -1950,6 +2135,13 @@
       }
       if (timelineInPointSeconds) {
         logVerbose(`Timeline in point: ${timelineInPointSeconds.toFixed(3)}s`);
+      }
+      if (timelineDurationSeconds && Number.isFinite(stats.wavDurationSeconds)) {
+        const difference = Math.abs(stats.wavDurationSeconds - timelineDurationSeconds);
+        if (difference > 0.25) {
+          logVerbose(`WAV duration mismatch: expected ${timelineDurationSeconds.toFixed(3)}s, received ${stats.wavDurationSeconds.toFixed(3)}s`);
+          return false;
+        }
       }
       resolve({
         success: true,
@@ -2083,6 +2275,7 @@
         (message) => logVerbose(message),
       );
 
+      if (state.cancelRequested) throw new Error("Transcription cancelled");
       await handleTranscriptionComplete(result, exportMeta, sequenceContext);
     } finally {
       // Clean up temp audio file
@@ -2115,6 +2308,19 @@
     state.startupFailed = false;
     updateModelAvailabilityUI();
     updateModelDropdownIcons(null, "", true); // Update icons to show downloaded status
+    if (result.subtitleCount === 0) {
+      showNotice("No captions detected. Check the sequence audio and selected range.", "info");
+      return;
+    }
+    if (state.cancelRequested) {
+      let srtPath = result.srtPath;
+      if (!state.saveSrtEnabled) srtPath = rescueSrt(srtPath, sequenceContext);
+      const showFile = require("fs").existsSync(srtPath)
+        ? { label: isInTempDir(srtPath) ? "Show temporary SRT (7 days)" : "Show SRT", run: () => revealFile(srtPath) }
+        : null;
+      showNotice("Transcription cancelled before captions were added.", "info", showFile);
+      return;
+    }
     log(
       `Done! Created ${result.subtitleCount} subtitles`,
       "success",
@@ -2123,12 +2329,19 @@
 
     // Auto-import to timeline
     const saveSrtEnabled = state.saveSrtEnabled;
-    const importResult = await importSrtToTimeline(
-      result.srtPath,
-      saveSrtEnabled,
-      exportMeta.timelineInPointSeconds,
-      sequenceContext,
-    );
+    state.importingCaptions = true;
+    elements.cancelBtn.classList.add("hidden");
+    let importResult;
+    try {
+      importResult = await importSrtToTimeline(
+        result.srtPath,
+        saveSrtEnabled,
+        exportMeta.timelineInPointSeconds,
+        sequenceContext,
+      );
+    } finally {
+      state.importingCaptions = false;
+    }
 
     let srtPath = result.srtPath;
     const onTimeline = Boolean(importResult && importResult.success && importResult.mode === "track");
@@ -2149,10 +2362,11 @@
     const details = [describeRange(sequenceContext && sequenceContext.range), detectedLanguage, describeJob()]
       .filter(Boolean)
       .join(" · ");
-    // Files parked in the plugin temp folder are not the user's to browse.
     const showFile = require("fs").existsSync(srtPath) && !isInTempDir(srtPath)
       ? { label: "Show SRT", run: () => revealFile(srtPath) }
-      : null;
+      : require("fs").existsSync(srtPath)
+        ? { label: "Show temporary SRT (7 days)", run: () => revealFile(srtPath) }
+        : null;
     if (onTimeline) {
       if (sequenceContext && sequenceContext.sequenceId) {
         state.captionedSequenceIds.add(sequenceContext.sequenceId);
@@ -2166,7 +2380,7 @@
       );
     } else {
       showNotice(
-        `${captions} created, but Premiere could not import them. Import the SRT manually with File > Import.`,
+        `${captions} created, but Premiere could not import them. Import the SRT manually with File > Import.${isInTempDir(srtPath) ? " The temporary SRT is kept for up to 7 days." : ""}`,
         "warning",
         showFile,
       );
@@ -2250,6 +2464,7 @@
   }
 
   function cancelTranscription() {
+    if (state.importingCaptions) return;
     if (state.downloadingModel) {
       const modelKey = state.downloadingModel;
       showCancelling();
@@ -3052,9 +3267,9 @@
         (model) => model.key === state.selectedModel,
       );
       updateModelAvailabilityUI();
-      elements.uninstallStatus.textContent = `Models location: ${result.modelsDir}`;
-      elements.uninstallStatus.classList.add("success");
-      log(`Models location changed to ${result.modelsDir}`, "success");
+      elements.uninstallStatus.textContent = result.message || `Models location: ${result.modelsDir}`;
+      elements.uninstallStatus.classList.add(result.message ? "warning" : "success");
+      log(result.message || `Models location changed to ${result.modelsDir}`, result.message ? "warning" : "success");
     } catch (error) {
       elements.uninstallStatus.textContent = `Error: ${error.message}`;
       elements.uninstallStatus.classList.add("error");

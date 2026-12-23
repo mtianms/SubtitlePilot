@@ -6,6 +6,8 @@ if errorlevel 1 goto :directory_failed
 
 set "PLUGIN_DIR=%~dp0plugin"
 set "BIN_DIR=%PLUGIN_DIR%\bin"
+set "VAD_FILE=ggml-silero-v6.2.0.bin"
+set "VAD_SHA256=2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
 set "RUNTIME_URL=https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-win-cuda-12.4.0-x64.zip"
 rem Official b5454 build shares the v1.9.5 release commit; pin its published SHA256.
 set "RUNTIME_SHA256=afef0b881c500958921c3f5523b50e59ee2ec9b6f5cbd25b324c51ed308a957a"
@@ -20,6 +22,8 @@ set "INSTALLED_SHA256="
 if exist "%BIN_DIR%\runtime.sha256" set /p INSTALLED_SHA256=<"%BIN_DIR%\runtime.sha256"
 call :validate_runtime "%BIN_DIR%" >nul 2>nul
 if not errorlevel 1 if /i "%INSTALLED_SHA256%"=="%RUNTIME_SHA256%" (
+    call :ensure_vad "%BIN_DIR%"
+    if errorlevel 1 goto :failure
     echo Runtime already installed.
     goto :success
 )
@@ -44,6 +48,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference =
 if errorlevel 1 goto :extract_failed
 
 call :validate_runtime "%TEMP_DIR%"
+if errorlevel 1 goto :validation_failed
+call :ensure_vad "%TEMP_DIR%"
 if errorlevel 1 goto :validation_failed
 
 >"%TEMP_DIR%\runtime.sha256" echo %RUNTIME_SHA256%
@@ -105,10 +111,27 @@ echo Plugin folder is missing or invalid: "%PLUGIN_DIR%"
 if /i not "%~1"=="/nopause" pause
 exit /b 1
 
+:ensure_vad
+set "VAD_PATH=%~1\%VAD_FILE%"
+if exist "%VAD_PATH%" (
+    call :verify_sha256 "%VAD_PATH%" "%VAD_SHA256%"
+    if not errorlevel 1 exit /b 0
+)
+echo Downloading Silero speech detector...
+curl -fL -o "%VAD_PATH%.part" "https://huggingface.co/ggml-org/whisper-vad/resolve/main/%VAD_FILE%"
+if errorlevel 1 exit /b 1
+call :verify_sha256 "%VAD_PATH%.part" "%VAD_SHA256%"
+if errorlevel 1 (
+    echo Silero checksum verification failed.
+    exit /b 1
+)
+move /y "%VAD_PATH%.part" "%VAD_PATH%" >nul
+exit /b %errorlevel%
+
 :verify_sha256
 set "HASH_PATH=%~1"
 set "ACTUAL_SHA256="
-for /f "delims=" %%H in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "(Get-FileHash -LiteralPath $env:HASH_PATH -Algorithm SHA256).Hash"') do set "ACTUAL_SHA256=%%H"
+for /f "delims=" %%H in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$file = [IO.File]::OpenRead($env:HASH_PATH); try { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($file)).Replace('-', '') } finally { $file.Dispose() }"') do set "ACTUAL_SHA256=%%H"
 if /i "%ACTUAL_SHA256%"=="%~2" exit /b 0
 exit /b 1
 

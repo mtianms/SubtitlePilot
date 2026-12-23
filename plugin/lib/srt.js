@@ -190,9 +190,20 @@ function splitBalanced(units, separator, parts, maxLength = Infinity) {
  * @returns {string} SRT content
  */
 function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
-  const blocks = parseSrtBlocks(srtContent)
+  const parsed = parseSrtBlocks(srtContent)
     .filter((block) => block.endTime > block.startTime)
-    .sort((a, b) => a.startTime - b.startTime);
+    .sort((a, b) => a.startTime - b.startTime || a.endTime - b.endTime);
+  const blocks = [];
+  for (const block of parsed) {
+    const previous = blocks[blocks.length - 1];
+    if (previous && previous.startTime === block.startTime) {
+      previous.endTime = Math.max(previous.endTime, block.endTime);
+      previous.text = `${previous.text} ${block.text}`;
+      previous.forceAutomatic = true;
+    } else {
+      blocks.push({ ...block });
+    }
+  }
   if (blocks.length === 0) return srtContent;
 
   const captions = [];
@@ -203,7 +214,7 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
     const tokenized = tokenize(block.text);
     let { units } = tokenized;
     const { separator } = tokenized;
-    let automatic = maxWordsPerLine <= 0;
+    let automatic = maxWordsPerLine <= 0 || block.forceAutomatic;
     const nextBlock = blocks[blockIndex + 1];
 
     if (

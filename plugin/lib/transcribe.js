@@ -48,19 +48,13 @@ function appendLimited(buffer, chunk, maxBytes) {
   return next.slice(next.length - maxBytes);
 }
 
-// Peak 50 ms loudness below this is room tone or digital silence, never speech.
-const SILENCE_DB = -45;
-// Whisper timestamps can be early or late, so the measured window is widened on both sides.
-const SILENCE_WINDOW_PAD_SECONDS = 0.5;
+// VAD handles background sound. Only reject near-silence inside the cue itself.
+const SILENCE_DB = -60;
 
 // Per caption: true when the exported audio under it is silent, so its text was invented by Whisper.
 async function findSilentCaptions(audioPath, srtContent) {
   try {
-    const windows = captionWindows(srtContent).map(({ start, end }) => ({
-      start: start - SILENCE_WINDOW_PAD_SECONDS,
-      end: end + SILENCE_WINDOW_PAD_SECONDS,
-    }));
-    const levels = await peakLevelsDb(audioPath, windows);
+    const levels = await peakLevelsDb(audioPath, captionWindows(srtContent));
     return levels ? levels.map((level) => level < SILENCE_DB) : null;
   } catch (error) {
     logger.warn(`Silence check skipped: ${error.message}`);
@@ -307,6 +301,12 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       "--entropy-thold",
       "2.4",
       "--suppress-nst",
+      "--vad",
+      "--vad-model", path.join(paths.BIN_DIR, paths.VAD_MODEL),
+      // Keep short replies and word boundaries without splitting at every pause.
+      "--vad-min-speech-duration-ms", "150",
+      "--vad-min-silence-duration-ms", "500",
+      "--vad-speech-pad-ms", "120",
     ];
 
     let processingMode = whisperBinary.type;
@@ -536,15 +536,6 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       throw new Error("SRT file was not created");
     }
 
-    reportProgress(100, "Complete!", {
-      phase: "complete",
-      progress: 100,
-      remainingMs: 0,
-      processingMode,
-      audioDuration,
-    });
-    status("Transcription complete!");
-
     // Check file size before reading to avoid OOM on massive files
     const srtStats = fs.statSync(finalSrtPath);
     const MAX_SRT_SIZE = 10 * 1024 * 1024; // 10MB limit for in-memory processing
@@ -593,6 +584,15 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       subtitleCount = countSrtCaptions(srtContent);
     }
 
+    reportProgress(100, "Complete!", {
+      phase: "complete",
+      progress: 100,
+      remainingMs: 0,
+      processingMode,
+      audioDuration,
+    });
+    if (jobState.cancelled) throw new Error("Transcription cancelled");
+    status("Transcription complete!");
     logger.info(`Transcription complete: ${subtitleCount} subtitles generated`);
 
     activeProcesses.delete(jobId);

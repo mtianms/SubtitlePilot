@@ -26,7 +26,7 @@
 - **Premiere Pro:** Version 2022 or later with support for CEP 11 or newer. SubtitlePilot is a CEP extension, not a UXP plugin.
 - **Graphics:** A dedicated GPU is not required. For faster transcription on an NVIDIA GPU, use a driver that supports CUDA 12.4.
 
-The ZXP package bundles the Whisper runtime. You still need an internet connection once to download a Whisper model before transcribing offline.
+The ZXP package bundles Whisper and [Silero VAD](https://github.com/snakers4/silero-vad). Speech detection runs locally before transcription to reduce invented captions during silence, music, and background noise. It can miss short or quiet speech. You still need an internet connection once to download a Whisper model before transcribing offline.
 
 ## Install
 
@@ -113,7 +113,7 @@ Models live in `%APPDATA%\SubtitlePilot\models` by default. To free disk space, 
 <details>
 <summary>Install manually from source without a ZXP</summary>
 
-1. Run [setup.bat](setup.bat) from the repository root to download the Whisper runtime.
+1. Run [setup.bat](setup.bat) from the repository root to install Whisper and the checksum-verified Silero detector. Run it again when upgrading an existing checkout.
 2. Copy the contents of `plugin` into `%APPDATA%\Adobe\CEP\extensions\com.mtianms.subtitlepilot`, keeping `CSXS\manifest.xml` directly inside that folder.
 3. For an unsigned source install, enable `PlayerDebugMode` for your CEP major version. For CEP 11, run this in Command Prompt (replace `11` if your CEP version differs):
 

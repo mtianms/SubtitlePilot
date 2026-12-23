@@ -116,6 +116,40 @@ function autocaptionGetSequenceRangeInfo(seq) {
   };
 }
 
+function autocaptionWriteExportMarker(markerPath, exportId, sequenceId, outputPath, result) {
+  if (!markerPath) return;
+
+  var markerFile = null;
+  var temporaryFile = null;
+  try {
+    markerFile = new File(encodeURI(String(markerPath)));
+    temporaryFile = new File(encodeURI(String(markerPath) + ".tmp"));
+    if (markerFile.exists || temporaryFile.exists) return;
+
+    temporaryFile.encoding = "UTF-8";
+    if (!temporaryFile.open("w")) return;
+    var markerText = autocaptionJSONStringify({
+      exportId: String(exportId || ""),
+      sequenceId: String(sequenceId || ""),
+      outputPath: String(outputPath || ""),
+      result: result
+    });
+    if (!temporaryFile.write(markerText) || !temporaryFile.close()) {
+      if (temporaryFile.exists) temporaryFile.remove();
+      return;
+    }
+    if (!temporaryFile.rename(markerFile.name) && temporaryFile.exists) temporaryFile.remove();
+  } catch (e) {
+    try { if (temporaryFile && temporaryFile.opened) temporaryFile.close(); } catch (closeErr) {}
+    try { if (temporaryFile && temporaryFile.exists) temporaryFile.remove(); } catch (removeErr) {}
+  }
+}
+
+function autocaptionFinishAudioExport(markerPath, exportId, sequenceId, outputPath, result) {
+  autocaptionWriteExportMarker(markerPath, exportId, sequenceId, outputPath, result);
+  return autocaptionJSONStringify(result);
+}
+
 $._PPP_ = {
   getActiveSequenceContext: function () {
     try {
@@ -134,20 +168,20 @@ $._PPP_ = {
     }
   },
 
-  exportSequenceAudio: function (expectedSequenceId, expectedProjectPath, outputPath, presetPath, useInOutRange) {
+  exportSequenceAudio: function (expectedSequenceId, expectedProjectPath, outputPath, presetPath, useInOutRange, exportId, markerPath) {
     var debugSteps = [];
     debugSteps.push("Starting exportSequenceAudio");
 
     try {
       var seq = app.project.activeSequence;
-      if (!seq) return autocaptionJSONStringify({ success: false, message: "No active sequence" });
+      if (!seq) return autocaptionFinishAudioExport(markerPath, exportId, expectedSequenceId, outputPath, { success: false, message: "No active sequence" });
 
       var actualSequenceId = seq.sequenceID !== undefined ? String(seq.sequenceID) : "";
       if (!expectedSequenceId || actualSequenceId !== String(expectedSequenceId)) {
-        return autocaptionJSONStringify({ success: false, message: "Active sequence changed. Please retry." });
+        return autocaptionFinishAudioExport(markerPath, exportId, expectedSequenceId, outputPath, { success: false, message: "Active sequence changed. Please retry." });
       }
       if (expectedProjectPath && autocaptionNormalizeProjectPath(app.project.path) !== autocaptionNormalizeProjectPath(expectedProjectPath)) {
-        return autocaptionJSONStringify({ success: false, message: "Premiere project changed. Please retry." });
+        return autocaptionFinishAudioExport(markerPath, exportId, expectedSequenceId, outputPath, { success: false, message: "Premiere project changed. Please retry." });
       }
 
       var sequenceRange = autocaptionGetSequenceRangeInfo(seq);
@@ -165,7 +199,7 @@ $._PPP_ = {
 
       var presetFile = new File(encodeURI(String(presetPath)));
       if (!presetFile.exists) {
-        return autocaptionJSONStringify({ success: false, message: "Audio export preset not found" });
+        return autocaptionFinishAudioExport(markerPath, exportId, expectedSequenceId, outFsName, { success: false, message: "Audio export preset not found" });
       }
       var presetFsName = presetFile.fsName;
 
@@ -177,14 +211,15 @@ $._PPP_ = {
       debugSteps.push("Work area type: " + workAreaType);
 
       if (typeof seq.exportAsMediaDirect !== "function") {
-        return autocaptionJSONStringify({ success: false, message: "Premiere direct export API unavailable", debug: debugSteps });
+        return autocaptionFinishAudioExport(markerPath, exportId, expectedSequenceId, outFsName, { success: false, message: "Premiere direct export API unavailable", debug: debugSteps });
       }
 
       debugSteps.push("Using Premiere exportAsMediaDirect");
+      var resultData;
       try {
         var directResult = seq.exportAsMediaDirect(outFsName, presetFsName, workAreaType);
         if (directResult) {
-          return autocaptionJSONStringify({
+          resultData = {
             success: true,
             message: "Premiere direct export completed",
             exportMode: "premiere-direct",
@@ -192,16 +227,19 @@ $._PPP_ = {
             timelineDurationSeconds: rangeInfo.timelineDurationSeconds,
             timelineInPointSeconds: rangeInfo.timelineInPointSeconds,
             usedInOutRange: rangeInfo.usedInOutRange
-          });
+          };
+        } else {
+          debugSteps.push("Premiere direct export returned false");
+          resultData = { success: false, message: "Export failed", debug: debugSteps };
         }
-        debugSteps.push("Premiere direct export returned false");
       } catch (directErr) {
         debugSteps.push("Premiere direct export error: " + directErr.toString());
+        resultData = { success: false, message: "Export failed", debug: debugSteps };
       }
 
-      return autocaptionJSONStringify({ success: false, message: "Export failed", debug: debugSteps });
+      return autocaptionFinishAudioExport(markerPath, exportId, actualSequenceId, outFsName, resultData);
     } catch (e) {
-      return autocaptionJSONStringify({ success: false, message: "Exception: " + e.toString(), debug: debugSteps });
+      return autocaptionFinishAudioExport(markerPath, exportId, expectedSequenceId, outputPath, { success: false, message: "Exception: " + e.toString(), debug: debugSteps });
     }
   },
 

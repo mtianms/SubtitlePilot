@@ -84,6 +84,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     process,
     Buffer,
     Date: ClockDate,
+    MutationObserver: class { observe() {} },
     console: { debug() {}, log() {}, warn() {}, error() {} },
     document: {
       readyState: "loading",
@@ -111,7 +112,8 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   const exposed = `globalThis.panel = {
     state, elements, startTranscription, cancelTranscription, handleExportResult,
     exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
-    initDropdownKeyboard, loadSettings, initEventListeners,
+    initDropdownKeyboard, initDropdownSearch, loadSettings, initEventListeners,
+    changeModelsDir, describeRange,
     renderSequenceInfo, refreshSequenceInfo,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
@@ -202,6 +204,13 @@ test("sequence card shows the actual export scope and replaces stale details whe
   assert.equal(sequenceName.textContent, "Main");
   assert.equal(sequenceInfo.textContent, "In/Out 1:00–1:30 (0:30)");
 
+  const shortRange = {
+    hasInOut: true, inPointSeconds: 0, outPointSeconds: 0.6,
+    durationSeconds: 0.6, fullDurationSeconds: 1,
+  };
+  assert.match(panel.describeRange(shortRange), /^In\/Out /);
+  assert.equal(panel.describeRange({ ...shortRange, outPointSeconds: 1, durationSeconds: 1 }), "Full sequence 0:01");
+
   useInOutToggle.checked = false;
   useInOutToggle.dispatchEvent({ type: "change" });
   assert.equal(sequenceInfo.textContent, "Full sequence 2:00");
@@ -214,6 +223,48 @@ test("sequence card shows the actual export scope and replaces stale details whe
   assert.equal(sequenceInfo.textContent, "Open one in the Timeline.");
   panel.renderSequenceInfo({ success: false, error: true });
   assert.equal(sequenceName.textContent, "Sequence unavailable");
+});
+
+test("language search applies the latest input before Enter and arrow selection", () => {
+  const panel = loadPanel();
+  const dropdown = panel.document.getElementById("language-test-dropdown");
+  const input = panel.document.getElementById("language-test-input");
+  const optionsContainer = panel.document.getElementById("language-test-options");
+  const selected = element();
+  const options = ["Auto Detect", "Indonesian", "English"].map((textContent) => ({
+    ...element(),
+    textContent,
+    click() { this.selectedByClick = true; },
+  }));
+  dropdown.querySelector = () => selected;
+  optionsContainer.querySelectorAll = () => options;
+  optionsContainer.querySelector = () => null;
+  optionsContainer.appendChild = () => {};
+  panel.initDropdownSearch("language-test-dropdown", "language-test-input", "language-test-options");
+  input.value = "indonesian";
+  input.dispatchEvent({ type: "input" });
+  input.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
+  assert.equal(options[0].style.display, "none");
+  assert.equal(options[1].selectedByClick, true);
+  assert.equal(options[2].style.display, "none");
+  input.value = "english";
+  input.dispatchEvent({ type: "input" });
+  input.dispatchEvent({ type: "keydown", key: "ArrowDown", preventDefault() {} });
+  assert.equal(options[0].style.display, "none");
+  assert.equal(options[1].style.display, "none");
+  assert.equal(options[2].focused, true);
+});
+
+test("partial folder migrations show the backend warning in Settings", async () => {
+  const warning = "Models folder changed, but ggml-base.bin stayed in the previous folder.";
+  const panel = loadPanel({
+    getPaths: () => ({ modelsDir: "C:/Models", defaultModelsDir: "C:/Default", modelsDirWarning: "" }),
+    async changeModelsDir() { return { success: true, message: warning, modelsDir: "C:/Default" }; },
+  });
+  panel.setConfirmation(async () => true);
+  await panel.changeModelsDir(true);
+  assert.equal(panel.elements.uninstallStatus.textContent, warning);
+  assert.equal(panel.elements.uninstallStatus.classList.contains("warning"), true);
 });
 
 test("Copy Log copies timestamped entries in order without clearing them", () => {
@@ -375,6 +426,60 @@ test("export keeps Cancel visible and retains ownership until the host returns",
   assert.equal(panel.elements.transcribeBtn.disabled, false);
 });
 
+test("cancelling before import skips Premiere and cancelling during import is ignored", async () => {
+  let imports = 0;
+  let cancels = 0;
+  const first = loadPanel({ cancelTranscription() { cancels++; } }, (_script, callback) => {
+    imports++;
+    callback(JSON.stringify({ success: true, mode: "track", cleanupResult: "removed" }));
+  });
+  first.state.cancelRequested = true;
+  await first.handleTranscriptionComplete({ srtPath: "unused.srt", subtitleCount: 1 }, {}, sequence);
+  assert.equal(imports, 0);
+
+  let finishImport;
+  const second = loadPanel({ cancelTranscription() { cancels++; } }, (_script, callback) => {
+    imports++;
+    finishImport = callback;
+  });
+  const operation = second.handleTranscriptionComplete(
+    { srtPath: path.join(os.tmpdir(), "caption-cancel-import.srt"), subtitleCount: 1 },
+    {},
+    sequence,
+  );
+  assert.equal(second.state.importingCaptions, true);
+  second.cancelTranscription();
+  assert.equal(second.state.cancelRequested, false);
+  assert.equal(cancels, 0);
+  finishImport(JSON.stringify({ success: true, mode: "track", cleanupResult: "removed" }));
+  await operation;
+  assert.equal(second.state.importingCaptions, false);
+  assert.equal(imports, 1);
+});
+
+test("failed SRT rescue exposes the temporary file and its retention period", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-rescue-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const tempDir = path.join(dir, "temp");
+  fs.mkdirSync(tempDir);
+  const srtPath = path.join(tempDir, "Main_abc.srt");
+  fs.writeFileSync(srtPath, "1\n00:00:00,000 --> 00:00:01,000\nHi\n");
+  fs.writeFileSync(path.join(dir, "SubtitlePilot"), "blocking file");
+  const panel = loadPanel({
+    getPaths: () => ({ modelsDir: "models", defaultModelsDir: "models", tempDir }),
+  }, (_script, callback) => callback(JSON.stringify({ success: false, message: "import failed" })));
+  panel.state.saveSrtEnabled = false;
+  await panel.handleTranscriptionComplete(
+    { srtPath, subtitleCount: 1 },
+    {},
+    { ...sequence, projectPath: path.join(dir, "demo.prproj") },
+  );
+  assert.equal(fs.existsSync(srtPath), true);
+  assert.equal(panel.elements.panelNoticeAction.textContent, "Show temporary SRT (7 days)");
+  assert.match(panel.elements.panelNoticeText.textContent, /kept for up to 7 days/);
+  assert.equal(panel.elements.panelNoticeAction.classList.contains("hidden"), false);
+});
+
 test("a returned bridge failure without WAV releases the workflow within ten seconds", async () => {
   const panel = loadPanel();
   const result = new Promise((resolve) => panel.handleExportResult(
@@ -418,8 +523,8 @@ function exportPanel(t, onExport) {
   });
 }
 
-test("a confirmed direct export releases a valid WAV without a stability delay", async (t) => {
-  const wav = Buffer.alloc(2044);
+function validPcmWav() {
+  const wav = Buffer.alloc(320044);
   wav.write("RIFF");
   wav.writeUInt32LE(wav.length - 8, 4);
   wav.write("WAVEfmt ", 8);
@@ -432,6 +537,11 @@ test("a confirmed direct export releases a valid WAV without a stability delay",
   wav.writeUInt16LE(16, 34);
   wav.write("data", 36);
   wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+test("a confirmed direct export releases a valid WAV without a stability delay", async (t) => {
+  const wav = validPcmWav();
   const panel = exportPanel(t, (_sequenceId, _project, output) => {
     fs.writeFileSync(output, wav);
     return JSON.stringify({ success: true, timelineDurationSeconds: 10 });
@@ -446,12 +556,89 @@ test("a confirmed direct export releases a valid WAV without a stability delay",
   assert.deepEqual(fs.readFileSync(result.audioPath), wav);
 });
 
+test("a lost Premiere callback is recovered from the matching completion marker", async (t) => {
+  const wav = validPcmWav();
+  let outputPath;
+  let markerPath;
+  let exportId;
+  let sequenceId;
+  const panel = exportPanel(t, (seqId, _project, output, _preset, _range, id, marker) => {
+    outputPath = output;
+    markerPath = marker;
+    exportId = id;
+    sequenceId = seqId;
+    fs.writeFileSync(output, wav);
+    return undefined;
+  });
+  let settled = false;
+  const exporting = panel.exportSequenceAudio(sequence.projectPath, sequence.sequenceName, sequence.sequenceId, false, sequence.range);
+  exporting.then(() => { settled = true; });
+  await new Promise(setImmediate);
+  assert.equal(settled, false, "a valid WAV alone does not prove the host call finished");
+
+  fs.writeFileSync(markerPath, JSON.stringify({
+    exportId: `${exportId}-stale`, sequenceId, outputPath,
+    result: { success: true, timelineDurationSeconds: 10 },
+  }));
+  panel.advance(250);
+  await flush();
+  assert.equal(settled, false, "a marker from another export is ignored");
+
+  fs.writeFileSync(markerPath, JSON.stringify({
+    exportId,
+    sequenceId,
+    outputPath,
+    result: { success: true, timelineDurationSeconds: 10 },
+  }));
+  panel.advance(250);
+  await flush();
+  const result = await exporting;
+  assert.equal(result.success, true);
+  assert.deepEqual(fs.readFileSync(result.audioPath), wav);
+  assert.equal(fs.existsSync(markerPath), false, "consumed markers are cleaned up");
+});
+
+test("WAV validation rejects RIFF files without format and audio data chunks", async () => {
+  const panel = loadPanel();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-invalid-wav-"));
+  try {
+    const file = path.join(dir, "empty.wav");
+    const wav = Buffer.alloc(2044);
+    wav.write("RIFF");
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write("WAVE", 8);
+    fs.writeFileSync(file, wav);
+    const result = new Promise((resolve) =>
+      panel.handleExportResult(JSON.stringify({ success: true }), file, fs, resolve),
+    );
+    panel.advance(10000);
+    await flush();
+    assert.equal((await result).success, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("WAV validation rejects audio whose duration does not match the confirmed sequence", async () => {
+  const panel = loadPanel();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-wav-duration-"));
+  try {
+    const file = path.join(dir, "short.wav");
+    fs.writeFileSync(file, validPcmWav());
+    const result = new Promise((resolve) => panel.handleExportResult(
+      JSON.stringify({ success: true, timelineDurationSeconds: 20 }), file, fs, resolve,
+    ));
+    panel.advance(6000);
+    await flush();
+    assert.equal((await result).success, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a confirmed export still waits for an incomplete WAV before releasing it", async (t) => {
   let outputPath;
-  const wav = Buffer.alloc(2044);
-  wav.write("RIFF");
-  wav.writeUInt32LE(wav.length - 8, 4);
-  wav.write("WAVE", 8);
+  const wav = validPcmWav();
   const panel = exportPanel(t, (_sequenceId, _project, output) => {
     outputPath = output;
     fs.writeFileSync(output, wav.subarray(0, 1200));
@@ -463,26 +650,55 @@ test("a confirmed export still waits for an incomplete WAV before releasing it",
   await new Promise(setImmediate);
   assert.equal(settled, false);
   fs.writeFileSync(outputPath, wav);
-  panel.advance(1000);
+  await flush();
+  panel.advance(1250);
+  await flush();
+  assert.equal(settled, true);
   const result = await exporting;
   assert.equal(result.success, true);
   assert.deepEqual(fs.readFileSync(result.audioPath), wav);
 });
 
-test("a timed-out host export retains audio that Premiere may still be writing", async (t) => {
+test("an unconfirmed Premiere export keeps ownership and blocks retries until the host returns", async (t) => {
   let outputPath;
-  const panel = exportPanel(t, (_sequenceId, _project, output) => {
+  let markerPath;
+  let exportId;
+  let sequenceId;
+  let exportCalls = 0;
+  const wav = validPcmWav();
+  const panel = exportPanel(t, (seqId, _project, output, _preset, _range, id, marker) => {
+    exportCalls++;
     outputPath = output;
-    fs.writeFileSync(output, "Premiere is still writing");
+    markerPath = marker;
+    exportId = id;
+    sequenceId = seqId;
+    fs.writeFileSync(output, wav);
+    return undefined;
   });
   panel.setSequenceReader(async () => sequence);
   const operation = panel.startTranscription();
   await new Promise(setImmediate);
-  panel.advance(3 * 60 * 60 * 1000);
+  panel.advance(61000);
+  assert.deepEqual(fs.readFileSync(outputPath), wav);
+  assert.equal(panel.state.operationInProgress, true);
+  assert.equal(panel.elements.transcribeBtn.disabled, true);
+  assert.match(panel.elements.panelNoticeText.textContent, /waiting|confirm/i);
+
+  await panel.startTranscription();
+  assert.equal(exportCalls, 1, "a second export is blocked while Premiere is unresolved");
+  panel.cancelTranscription();
+  assert.equal(panel.state.operationInProgress, true, "Cancel does not pretend Premiere has stopped");
+
+  fs.writeFileSync(markerPath, JSON.stringify({
+    exportId,
+    sequenceId,
+    outputPath,
+    result: { success: true, timelineDurationSeconds: 10 },
+  }));
+  panel.advance(250);
   await operation;
-  assert.equal(fs.readFileSync(outputPath, "utf8"), "Premiere is still writing");
   assert.equal(panel.state.operationInProgress, false);
-  assert.equal(panel.elements.transcribeBtn.disabled, false);
+  assert.equal(fs.existsSync(outputPath), false, "confirmed canceled exports can be cleaned up");
 });
 
 function modelFixture(t) {
@@ -585,6 +801,21 @@ function transcriptionPanel(dir, apiOverrides = {}, evalScript) {
   panel.setConfirmation(async () => { panel.confirmations++; return true; });
   return panel;
 }
+
+test("no detected speech skips Premiere import and the duplicate caption warning", async () => {
+  let imports = 0;
+  const panel = loadPanel({}, (_script, callback) => {
+    imports++;
+    callback(JSON.stringify({ success: true, mode: "track" }));
+  });
+  for (const save of [false, true]) {
+    panel.state.saveSrtEnabled = save;
+    await panel.handleTranscriptionComplete({ subtitleCount: 0 }, {}, sequence);
+    assert.match(panel.elements.panelNoticeText.textContent, /No captions detected/);
+    assert.equal(panel.state.captionedSequenceIds.size, 0);
+  }
+  assert.equal(imports, 0);
+});
 
 test("independent panels reserve different SRT versions through import and preserve crash leftovers", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-reservation-"));

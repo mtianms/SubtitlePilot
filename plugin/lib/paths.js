@@ -26,11 +26,12 @@ let directoriesEnsured = false;
 let whisperBinaryCache = null;
 
 const IS_WINDOWS = process.platform === "win32";
+const VAD_MODEL = "ggml-silero-v6.2.0.bin";
 const WHISPER_BINARY_NAMES = IS_WINDOWS
   ? ["whisper-cli.exe", "main.exe", "whisper.exe"]
   : ["whisper-cli", "main", "whisper"];
 const REQUIRED_RUNTIME_FILES = IS_WINDOWS
-  ? ["whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-x64.dll"]
+  ? ["whisper.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-x64.dll", VAD_MODEL]
   : [];
 
 // ============================================================================
@@ -241,6 +242,7 @@ module.exports = {
   },
 
   // Static paths
+  VAD_MODEL,
   APPDATA_DIR,
   SUBTITLEPILOT_DATA_DIR,
   DEFAULT_MODELS_DIR,

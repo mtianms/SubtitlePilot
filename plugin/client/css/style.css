@@ -39,6 +39,7 @@
 
   --warning-color: #dcb13c;
   --warning-bg: rgba(220, 177, 60, 0.15);
+  --warning-border: #dcb13c;
 
   /* --error-color is for text; --error-fill is the solid background behind white text. */
   --error-color: #ff7b72;
@@ -245,6 +246,19 @@ p {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.header-brand-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.header-version {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1;
 }
 
 body.light-theme .header-brand img {
@@ -735,9 +749,11 @@ label {
 
 /* Stays in the accessibility tree while empty so the live region announces new results. */
 .panel-notice {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "text close" "action close";
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
   margin-bottom: 8px;
   padding: 7px 9px;
   font-size: 12px;
@@ -771,13 +787,16 @@ label {
 }
 
 .panel-notice-text {
-  flex: 1;
+  grid-area: text;
   min-width: 0;
 }
 
-.panel-notice .small-btn,
-.panel-notice .notice-close {
-  flex-shrink: 0;
+.panel-notice .small-btn {
+  grid-area: action;
+  justify-self: start;
+  margin-top: 8px;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .text-input {
@@ -805,6 +824,8 @@ label {
 }
 
 .panel-notice .notice-close {
+  grid-area: close;
+  align-self: start;
   width: 22px;
   height: 22px;
   font-size: 16px;
@@ -1226,6 +1247,12 @@ label {
   background: var(--success-bg);
   color: var(--success-color);
   border: 1px solid var(--success-border);
+}
+
+.status-message.warning {
+  background: var(--warning-bg);
+  color: var(--warning-color);
+  border: 1px solid var(--warning-border);
 }
 
 .status-message.error {
@@ -1871,6 +1898,7 @@ body.light-theme {
   --success-color: #1e7a45;
   --success-border: #1e7a45;
   --warning-color: #8a6400;
+  --warning-border: #8a6400;
   --error-color: #a51d24;
 }
 

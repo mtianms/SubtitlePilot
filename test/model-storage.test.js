@@ -402,6 +402,47 @@ test("changing the models folder moves old models, persists, and never touches u
   });
 });
 
+test("changing folders preserves the source model when a same-name destination is invalid", () => {
+  runScenario(async () => {
+    const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "Conflicting Models");
+    fs.mkdirSync(custom);
+    const target = path.join(custom, path.basename(modelPath));
+    fs.writeFileSync(target, "different destination file");
+    const result = await api.changeModelsDir(custom);
+    assert.equal(result.success, true);
+    assert.match(result.message, /ggml-tiny.bin/);
+    assert.equal(paths.MODELS_DIR, custom);
+    assert.deepEqual(fs.readFileSync(modelPath), payload);
+    assert.equal(fs.readFileSync(target, "utf8"), "different destination file");
+  });
+});
+
+test("changing folders removes a duplicate only after both models pass checksum validation", () => {
+  runScenario(async () => {
+    const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "Identical Models");
+    fs.mkdirSync(custom);
+    fs.copyFileSync(modelPath, path.join(custom, path.basename(modelPath)));
+    const result = await api.changeModelsDir(custom);
+    assert.deepEqual(result, { success: true, modelsDir: custom });
+    assert.equal(fs.existsSync(modelPath), false);
+    assert.deepEqual(fs.readFileSync(path.join(custom, path.basename(modelPath))), payload);
+  });
+});
+
+test("post-commit model cleanup failure reports the active location as a partial success", () => {
+  runScenario(async () => {
+    const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "Cleanup Warning Models");
+    fs.mkdirSync(path.join(paths.MODELS_DIR, "ggml-tiny.bin.old"));
+    const result = await api.changeModelsDir(custom);
+    assert.equal(result.success, true);
+    assert.equal(result.modelsDir, custom);
+    assert.match(result.message, /cleanup did not finish/);
+    assert.equal(paths.MODELS_DIR, custom);
+    assert.equal(JSON.parse(fs.readFileSync(paths.SETTINGS_PATH, "utf8")).modelsDir, custom);
+    assert.deepEqual(fs.readFileSync(path.join(custom, path.basename(modelPath))), payload);
+  });
+});
+
 test("a failed settings save keeps the old models and folder", () => {
   runScenario(async () => {
     const custom = path.join(path.dirname(paths.SUBTITLEPILOT_DATA_DIR), "Other Models");
@@ -410,6 +451,20 @@ test("a failed settings save keeps the old models and folder", () => {
     assert.equal(result.success, false);
     assert.equal(fs.existsSync(modelPath), true);
     assert.equal(paths.MODELS_DIR, paths.DEFAULT_MODELS_DIR);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+});
+
+test("cancellation requested at final progress rejects before reporting transcription success", () => {
+  runScenario(async () => {
+    const operation = startTranscription((percent) => {
+      if (percent === 100) api.cancelTranscription();
+    });
+    await operation.started;
+    fs.writeFileSync(outputPath, "1\n00:00:00,000 --> 00:00:01,000\nhello\n");
+    proc.emit("close", 0);
+    await assert.rejects(operation.pending, /Transcription cancelled/);
+    assert.deepEqual(transcribe.getActiveJobs(), []);
     assert.equal(fs.existsSync(lockPath), false);
   });
 });
@@ -473,6 +528,10 @@ test("a GPU out-of-memory failure retries once on CPU with the same audio", () =
     const result = await pending;
     assert.equal(result.processingMode, "cpu");
     assert.deepEqual(spawned.map((args) => args.includes("-ng")), [false, true]);
+    for (const args of spawned) {
+      assert.ok(args.includes("--vad"));
+      assert.equal(args[args.indexOf("--vad-model") + 1], path.join(paths.BIN_DIR, paths.VAD_MODEL));
+    }
     assert.equal(fs.existsSync(lockPath), false);
   });
 });

@@ -83,6 +83,22 @@ test("layoutCaptions wraps unspaced scripts in Auto without losing characters", 
   assert.equal(lines.join(""), text);
 });
 
+test("layoutCaptions preserves all text from captions with the same start time", () => {
+  const input = [
+    caption(1, "00:00:00,000", "00:00:03,000", "First speaker."),
+    caption(2, "00:00:00,000", "00:00:05,000", "Second speaker."),
+  ].join("\n\n");
+  for (const options of [{}, { maxWordsPerLine: 2 }]) {
+    const result = srt.layoutCaptions(input, options);
+    assert.match(result, /First speaker\./);
+    assert.match(result, /Second speaker\./);
+    for (const block of result.split("\n\n")) {
+      const [start, end] = block.split("\n")[1].split(" --> ").map(srt.parseTime);
+      assert.ok(end > start);
+    }
+  }
+});
+
 test("manual layout uses up to two lines of successive words and equal cue timing", () => {
   const words = "satu dua tiga empat lima enam tujuh";
   const input = caption(1, "00:00:00,000", "00:00:04,000", words);
