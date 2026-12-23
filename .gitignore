@@ -1,8 +1,8 @@
-bin/
-bin.tmp/
-bin.old/
-runtime.zip
-dist/
+plugin/bin/
+plugin/bin.tmp/
+plugin/bin.old/
+/runtime.zip
+/dist/
 *.part
 *.tmp
 *.log
@@ -11,5 +11,4 @@ dist/
 coverage/
 .DS_Store
 Thumbs.db
-skills-lock.json
-CHANGELOG.md
+/.rnd

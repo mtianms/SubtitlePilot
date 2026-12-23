@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "adobe-products": {
+      "source": "LevyBytes/AI-SKILL-adobe-products",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "a53240e3c62cb1b73f7846e289cdf5000e652b7602bcb76ebd76eb83492863cf"
+    }
+  }
+}
