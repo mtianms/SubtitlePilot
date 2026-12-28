@@ -12,3 +12,5 @@ coverage/
 .DS_Store
 Thumbs.db
 /.rnd
+/.agents/skills/
+/skills-lock.json
