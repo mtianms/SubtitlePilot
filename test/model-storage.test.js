@@ -40,12 +40,17 @@ function runScenario(scenario) {
       fs.writeFileSync(audioPath, "audio fixture");
       paths.getRuntimeStatus = () => ({ complete: true, missingFiles: [] });
       const gpu = require(path.join(libDir, "gpu-detect"));
-      gpu.getBestWhisperBinary = () => ({ type: "cpu", path: "fixture-whisper" });
+      gpu.getBestWhisperBinary = () => ({ type: "cpu", path: "whisper-cli.exe" });
       let proc;
       let onSpawn;
+      const artifact = (ext) => proc.args[proc.args.indexOf("-of") + 1] + ext;
+      const writeSrt = (content) => fs.writeFileSync(artifact(".srt"), content);
+      const writeClock = () => proc.stderr.write("vad_segment_info: orig_start: 0.00, orig_end: 1.00, vad_start: 0.00, vad_end: 1.00\\n");
+      const assertClean = () => assert.ok(!fs.readdirSync(paths.TEMP_DIR).some((name) => name.startsWith(".subtitlepilot-")));
       childProcess.exec = () => {};
-      childProcess.spawn = () => {
+      childProcess.spawn = (_command, args) => {
         proc = new EventEmitter();
+        proc.args = args;
         proc.stdout = new PassThrough();
         proc.stderr = new PassThrough();
         proc.pid = 12345;
@@ -299,7 +304,7 @@ test("successful transcription counts numeric captions, empty output and oversiz
     ]) {
       const operation = startTranscription();
       await operation.started;
-      fs.writeFileSync(outputPath, content);
+      writeSrt(content);
       proc.emit("close", 0);
       const result = await operation.pending;
       assert.equal(result.subtitleCount, count);
@@ -312,12 +317,92 @@ test("successful transcription counts numeric captions, empty output and oversiz
   });
 });
 
+test("optional Whisper sidecar never replaces project JSON and cleans up after close", () => {
+  runScenario(async () => {
+    const userJson = outputPath.replace(/\.srt$/, ".json");
+    const bytes = Buffer.from([0, 255, 100]);
+    fs.writeFileSync(userJson, bytes);
+    for (const variant of ["missing", "invalid", "oversized", "no clock", "cancel", "error"]) {
+      const operation = startTranscription(null, { ...options, maxWordsPerLine: 1 });
+      await operation.started;
+      writeSrt("1\n00:00:00,000 --> 00:00:01,000\none two three");
+      if (variant !== "no clock") writeClock();
+      if (variant !== "missing") fs.writeFileSync(artifact(".json"), "{");
+      if (variant === "oversized") fs.truncateSync(artifact(".json"), 64 * 1024 * 1024 + 1);
+      if (variant === "cancel") {
+        api.cancelTranscription();
+        assert.equal(fs.existsSync(artifact(".srt")), true);
+      }
+      proc.emit("close", variant === "error" ? 1 : 0);
+      if (variant === "cancel" || variant === "error") {
+        await assert.rejects(operation.pending, /cancelled|Transcription error/);
+      } else {
+        const result = await operation.pending;
+        assert.equal(result.srtPath, outputPath);
+        assert.equal(result.subtitleCount, 2);
+        assert.match(fs.readFileSync(outputPath, "utf8"), /one\ntwo/);
+      }
+      assertClean();
+      assert.deepEqual(fs.readFileSync(userJson), bytes);
+    }
+  });
+});
+
+test("one Whisper pass aligns both layouts to speech early and late, with bounded reading time", () => {
+  runScenario(async () => {
+    const { formatTime, captionWindows } = require(path.join(libDir, "srt"));
+    const words = ["saya", "mau", "pergi", "sekarang"];
+    const bounds = [[100, 300], [350, 600], [1700, 2100], [2200, 2800]];
+    const lateBase = 3603000;
+    for (const maxWordsPerLine of [0, 1]) {
+      for (const trim of [false, true]) {
+        const operation = startTranscription(null, {
+          ...options, maxWordsPerLine, ...(trim && { maxSubtitleEndTime: (lateBase + 2750) / 1000 }),
+        });
+        await operation.started;
+        const segments = [];
+        const cues = [];
+        let clock = "";
+        for (let i = 0; i <= 1000; i++) {
+          const original = i === 1000 ? lateBase / 1000 : 3.5 * i;
+          const vad = 3.25 * i;
+          clock += "vad_segment_info: orig_start: " + original + ", orig_end: " + (original + 3) +
+            ", vad_start: " + vad + ", vad_end: " + (vad + 3) + "\n";
+          if (i !== 0 && i !== 1000) continue;
+          const text = words.join(" ");
+          let from = original * 1000;
+          const to = from + 3000;
+          cues.push(cues.length + 1 + "\n" + formatTime(from / 1000) + " --> " + formatTime(to / 1000) + "\n" + text);
+          segments.push({ text, offsets: { from, to }, tokens: words.map((word, j) => ({
+            text: " " + word, offsets: { from: vad * 1000 + bounds[j][0], to: vad * 1000 + bounds[j][1] },
+          })) });
+        }
+        for (let from = 0; from < clock.length; from += 1024) proc.stderr.write(clock.slice(from, from + 1024));
+        writeSrt(cues.join("\n\n"));
+        fs.writeFileSync(artifact(".json"), JSON.stringify({ transcription: segments }));
+        proc.emit("close", 0);
+        const result = await operation.pending;
+        const windows = captionWindows(result.srtContent);
+        assert.deepEqual(windows.map(({start,end}) => [Math.round(start*1000),Math.round(end*1000)]), [
+          [100,800], [1700,2800], [lateBase+100,lateBase+800], [lateBase+1700,lateBase+(trim ? 2750 : 2800)],
+        ]);
+        assert.ok(windows.every((cue, i) => cue.end > cue.start && (!i || cue.start >= windows[i-1].end)));
+        assert.deepEqual(result.srtContent.split("\n\n").map((block) => block.split("\n").slice(2).join(" ")),
+          ["saya mau", "pergi sekarang", "saya mau", "pergi sekarang"]);
+        if (maxWordsPerLine) assert.match(result.srtContent, /saya\nmau/);
+        assert.equal(result.srtPath, outputPath);
+        assertClean();
+      }
+    }
+  });
+});
+
 test("transcription normalizes before manual word wrapping and preserves Auto formatting", () => {
   runScenario(async () => {
     const whisperOutput = "1\n00:00:00,000 --> 00:00:04,000\nkata–sambung lagi";
     let operation = startTranscription(null, { ...options, maxWordsPerLine: 1 });
     await operation.started;
-    fs.writeFileSync(outputPath, whisperOutput);
+    writeSrt(whisperOutput);
     proc.emit("close", 0);
     const manual = await operation.pending;
     assert.equal(manual.srtContent, [
@@ -328,7 +413,7 @@ test("transcription normalizes before manual word wrapping and preserves Auto fo
 
     operation = startTranscription(null, { ...options, maxWordsPerLine: 0 });
     await operation.started;
-    fs.writeFileSync(outputPath, whisperOutput);
+    writeSrt(whisperOutput);
     proc.emit("close", 0);
     const automatic = await operation.pending;
     assert.equal(
@@ -336,6 +421,30 @@ test("transcription normalizes before manual word wrapping and preserves Auto fo
       "1\n00:00:00,000 --> 00:00:04,000\nkata sambung lagi",
     );
     assert.deepEqual(fs.readFileSync(outputPath), Buffer.from(automatic.srtContent, "utf8"));
+  });
+});
+
+test("Vocabulary sends only hints to Whisper, corrects both layouts and preserves the final trim", () => {
+  runScenario(async () => {
+    await assert.rejects(transcribe.transcribe({ ...options, prompt: "Adobe\nchat =>" }), /line 2/);
+    assert.equal(proc, undefined);
+    for (const [prompt, maxWordsPerLine, input, text] of [
+      ["Adobe\nchat gpt => ChatGPT", 1, "chat gpt", "ChatGPT\nbagus"],
+      ["Adobe\nChatGPT", 0, "chat-gpt", "ChatGPT bagus"],
+    ]) {
+      const operation = startTranscription(null, {
+        ...options, prompt, maxWordsPerLine, maxSubtitleEndTime: 0.75,
+        formatterOptions: { removePunctuation: true },
+      });
+      await operation.started;
+      const args = proc.args;
+      assert.equal(args[args.indexOf("--prompt") + 1], "Adobe, ChatGPT");
+      writeSrt(`1\n00:00:00,000 --> 00:00:01,000\n${input} bagus.`);
+      proc.emit("close", 0);
+      const result = await operation.pending;
+      assert.equal(result.srtContent, "1\n00:00:00,000 --> 00:00:00,750\n" + text);
+      assert.equal(fs.readFileSync(outputPath, "utf8"), result.srtContent);
+    }
   });
 });
 
@@ -355,7 +464,7 @@ test("only whisper progress lines move transcription progress", () => {
     proc.stderr.emit("data", Buffer.from("whisper_print_progress_callback: progress = 30%\n"));
     interval();
     assert.ok(seen[seen.length - 1] >= 30, String(seen));
-    fs.writeFileSync(outputPath, "");
+    writeSrt("");
     proc.emit("close", 0);
     await operation.pending;
     global.setInterval = setInterval;
@@ -461,7 +570,7 @@ test("cancellation requested at final progress rejects before reporting transcri
       if (percent === 100) api.cancelTranscription();
     });
     await operation.started;
-    fs.writeFileSync(outputPath, "1\n00:00:00,000 --> 00:00:01,000\nhello\n");
+    writeSrt("1\n00:00:00,000 --> 00:00:01,000\nhello\n");
     proc.emit("close", 0);
     await assert.rejects(operation.pending, /Transcription cancelled/);
     assert.deepEqual(transcribe.getActiveJobs(), []);
@@ -507,7 +616,7 @@ test("a lock stays held while any recorded owner process is alive", () => {
 
 test("a GPU out-of-memory failure retries once on CPU with the same audio", () => {
   runScenario(async () => {
-    gpu.getBestWhisperBinary = () => ({ type: "cuda", path: "fixture-whisper" });
+    gpu.getBestWhisperBinary = () => ({ type: "cuda", path: "whisper-cli.exe" });
     const spawned = [];
     const baseSpawn = childProcess.spawn;
     childProcess.spawn = (command, args, spawnOptions) => {
@@ -520,16 +629,26 @@ test("a GPU out-of-memory failure retries once on CPU with the same audio", () =
     const pending = gpuTranscribe.transcribe(options);
     await started;
     started = new Promise((resolve) => { onSpawn = resolve; });
+    writeClock();
+    writeSrt("stale GPU output");
+    fs.writeFileSync(artifact(".json"), '{"stale":true}');
     proc.stderr.emit("data", Buffer.from("CUDA error: out of memory\n"));
     proc.emit("close", 1);
     await started;
-    fs.writeFileSync(outputPath, "1\n00:00:00,000 --> 00:00:01,000\nhi\n");
+    assert.equal(path.basename(artifact(".json")), "cpu.json");
+    assert.equal(fs.existsSync(artifact(".json")), false);
+    writeSrt("1\n00:00:00,000 --> 00:00:01,000\nhi\n");
     proc.emit("close", 0);
     const result = await pending;
     assert.equal(result.processingMode, "cpu");
+    assert.equal(result.srtPath, outputPath);
+    assert.match(result.srtContent, /hi/);
+    assertClean();
     assert.deepEqual(spawned.map((args) => args.includes("-ng")), [false, true]);
     for (const args of spawned) {
       assert.ok(args.includes("--vad"));
+      assert.ok(args.includes("-osrt"));
+      assert.ok(args.includes("-ojf"));
       assert.equal(args[args.indexOf("--vad-model") + 1], path.join(paths.BIN_DIR, paths.VAD_MODEL));
     }
     assert.equal(fs.existsSync(lockPath), false);

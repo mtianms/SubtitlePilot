@@ -22,6 +22,7 @@ const {
   MODEL_INFO,
   writeFileAtomic,
   normalizeFormatterOptions,
+  parseVocabulary,
 } = require("./utils");
 
 // Lightweight model cache to reduce repeated disk I/O.
@@ -682,7 +683,7 @@ const DirectAPI = {
     const runtime = paths.getRuntimeStatus();
     return {
       status: "online",
-      version: "1.2.0",
+      version: "1.3.0",
       setup: {
         whisperInstalled: Boolean(runtime.whisperPath),
         isComplete: runtime.complete,
@@ -851,6 +852,7 @@ const DirectAPI = {
   },
 
   normalizeFormatterOptions,
+  parseVocabulary,
 };
 
 module.exports = DirectAPI;

@@ -49,6 +49,47 @@ function runScenario(scenario) {
   }
 }
 
+test("Vocabulary parses legacy terms and mixed rules with original line numbers", () => {
+  const { parseVocabulary, validateTranscribeOptions } = require("../plugin/lib/utils");
+  assert.deepEqual(parseVocabulary(), { prompt: "", rules: [], error: "" });
+  assert.deepEqual(parseVocabulary(" Premiere Pro, Adobe "), {
+    prompt: "Premiere Pro, Adobe",
+    rules: [
+      { from: "Premiere Pro", to: "Premiere Pro", automatic: true },
+      { from: "Adobe", to: "Adobe", automatic: true },
+    ],
+    error: "",
+  });
+  assert.deepEqual(parseVocabulary("Adobe\r\n\r\n chat   gpt => ChatGPT \r\na → A   B"), {
+    prompt: "Adobe, ChatGPT, A B",
+    rules: [
+      { from: "chat gpt", to: "ChatGPT" }, { from: "a", to: "A B" },
+      { from: "Adobe", to: "Adobe", automatic: true },
+    ],
+    error: "",
+  });
+  for (const input of ["a => b\nA → c", "Adobe\n=> b", "Adobe\na → ", "Adobe\na => b → c"]) {
+    assert.deepEqual(parseVocabulary(input), {
+      prompt: "", rules: [], error: "Invalid Vocabulary rule on line 2. Use a unique source => replacement.",
+    });
+  }
+  const prompt = "x".repeat(398) + "\ny";
+  assert.equal(parseVocabulary(prompt).prompt, "x".repeat(398) + " y");
+  const options = { audioPath: __filename, outputPath: "captions.srt", prompt };
+  assert.equal(validateTranscribeOptions(options).valid, true);
+  assert.equal(validateTranscribeOptions({ ...options, prompt: prompt + "y" }).valid, false);
+});
+
+test("multiline Vocabulary survives a settings reload including an invalid draft", () => {
+  runScenario(() => {
+    const vocabulary = "Adobe\n chat gpt => ChatGPT\nunfinished => ";
+    assert.deepEqual(newApi().saveSettings({ vocabulary }), { success: true });
+    const api = newApi();
+    assert.equal(api.getSettings().vocabulary, vocabulary);
+    assert.match(api.parseVocabulary(vocabulary).error, /line 3/);
+  });
+});
+
 test("independent API contexts merge the latest settings and refresh reads/logging", () => {
   runScenario(() => {
     seed({ maxWords: 7, saveSrt: true, verboseLogging: false });

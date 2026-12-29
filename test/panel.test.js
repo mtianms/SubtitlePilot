@@ -63,6 +63,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
       pluginDir: path.resolve(__dirname, "../plugin"),
     }),
     normalizeFormatterOptions: require("../plugin/lib/utils").normalizeFormatterOptions,
+    parseVocabulary: require("../plugin/lib/utils").parseVocabulary,
     cancelTranscription() {},
     getDownloadedModels: () => [],
     ...apiOverrides,
@@ -160,13 +161,13 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
   assert.equal(readout.textContent, "3");
   assert.equal(slider.attributes["aria-valuetext"], "3 words per line");
   assert.equal(panel.elements.formatSummary.textContent, "Max 3 words/line · Keep punctuation · Capitalize");
-  assert.equal(panel.elements.vocabularySummary.textContent, "Custom terms");
+  assert.equal(panel.elements.vocabularySummary.textContent, "Auto Replace: 1");
 
   slider.value = "0";
   slider.dispatchEvent({ type: "input" });
   assert.equal(readout.textContent, "Auto");
   assert.equal(slider.attributes["aria-valuetext"], "Auto");
-  assert.equal(panel.elements.formatSummary.textContent, "Auto wrap · Keep punctuation · Capitalize");
+  assert.equal(panel.elements.formatSummary.textContent, "Smart Auto · Keep punctuation · Capitalize");
   slider.dispatchEvent({ type: "change" });
   assert.equal(saved.length, 1);
   assert.equal(saved[0].maxWordsPerLine, 0);
@@ -175,7 +176,7 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
   panel.elements.formatterCapitalizeToggle.checked = false;
   panel.elements.formatterRemoveCapitalizationToggle.checked = true;
   panel.elements.formatterRemoveCapitalizationToggle.dispatchEvent({ type: "change" });
-  assert.equal(panel.elements.formatSummary.textContent, "Auto wrap · Keep punctuation · Lowercase");
+  assert.equal(panel.elements.formatSummary.textContent, "Smart Auto · Keep punctuation · Lowercase");
 
   panel.elements.vocabularyInput.value = " ";
   panel.elements.vocabularyInput.dispatchEvent({ type: "input" });
@@ -801,6 +802,91 @@ function transcriptionPanel(dir, apiOverrides = {}, evalScript) {
   panel.setConfirmation(async () => { panel.confirmations++; return true; });
   return panel;
 }
+
+test("validated export WAV bounds relative caption times, and the bridge receives In only once", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-duration-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { trimSrtToMaxEndTime, captionWindows } = require("../plugin/lib/srt");
+  for (const inPoint of [216.483, 0]) {
+    const imports = [];
+    const audioPath = path.join(dir, "export.wav");
+    const panel = transcriptionPanel(dir, {
+      transcribe: async (options) => {
+        assert.equal(options.maxSubtitleEndTime, 10);
+        assert.equal(options.timelineInPointSeconds, undefined);
+        const srt = trimSrtToMaxEndTime("1\n00:00:00,000 --> 00:00:10,100\nHello", options.maxSubtitleEndTime);
+        fs.writeFileSync(options.outputPath, srt);
+        return { srtPath: options.outputPath, subtitleCount: 1 };
+      },
+    }, (script, callback) => {
+      const result = vm.runInNewContext(script, { $: { _PPP_: {
+        importSrtToTimeline(file, _keep, start) {
+          imports.push(start);
+          assert.deepEqual(captionWindows(fs.readFileSync(file, "utf8")), [{ start: 0, end: 10 }]);
+          return JSON.stringify({ success: true, mode: "track", cleanupResult: "kept" });
+        },
+      } } });
+      callback(result);
+    });
+    panel.state.useInOutRange = inPoint !== 0;
+    panel.setExporter((_project, _name, _id, useRange) => new Promise((resolve) => {
+      fs.writeFileSync(audioPath, validPcmWav());
+      panel.handleExportResult(JSON.stringify({
+        success: true, timelineDurationSeconds: 10.1, usedInOutRange: useRange,
+        ...(useRange && { timelineInPointSeconds: inPoint }),
+      }), audioPath, fs, resolve);
+    }));
+    await panel.startTranscription();
+    assert.deepEqual(imports, [inPoint]);
+  }
+});
+
+test("Vocabulary saves multiline drafts and blocks export until fixed", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-vocabulary-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const saved = [];
+  let payload;
+  let exports = 0;
+  const panel = transcriptionPanel(dir, {
+    getSettings: () => ({ vocabulary: "Premiere Pro, Adobe" }),
+    saveSettings: (settings) => { saved.push(settings.vocabulary); return { success: true }; },
+    transcribe: async (options) => { payload = options; return { subtitleCount: 0 }; },
+  });
+  panel.setExporter(async () => {
+    exports++;
+    return { success: true, audioPath: path.join(dir, "audio.wav") };
+  });
+  panel.initEventListeners();
+  panel.loadSettings();
+  const { vocabularyInput, vocabularySection, vocabularySummary, vocabularyError } = panel.elements;
+  assert.equal(vocabularyInput.value, "Premiere Pro, Adobe");
+  const draft = "Adobe\nchat gpt => ";
+  vocabularyInput.value = draft;
+  vocabularyInput.dispatchEvent({ type: "input" });
+  panel.advance(499);
+  assert.deepEqual(saved, []);
+  panel.advance(1);
+  assert.deepEqual(saved, [draft]);
+  await panel.startTranscription();
+  assert.equal(exports, 0);
+  assert.equal(vocabularySection.open, true);
+  assert.equal(vocabularyInput.focused, true);
+  assert.equal(vocabularyInput.attributes["aria-invalid"], "true");
+  assert.equal(vocabularyError.textContent, "Invalid Vocabulary rule on line 2. Use a unique source => replacement.");
+  assert.equal(vocabularySummary.textContent, vocabularyError.textContent);
+
+  const corrected = " Adobe\nChatGPT\n";
+  vocabularyInput.value = corrected;
+  vocabularyInput.dispatchEvent({ type: "input" });
+  assert.equal(vocabularySummary.textContent, "Auto Replace: 2");
+  assert.equal(vocabularyError.textContent, "");
+  assert.equal(vocabularyInput.attributes["aria-invalid"], "false");
+  panel.advance(500);
+  assert.deepEqual(saved, [draft, corrected]);
+  await panel.startTranscription();
+  assert.equal(exports, 1);
+  assert.equal(payload.prompt, corrected);
+});
 
 test("no detected speech skips Premiere import and the duplicate caption warning", async () => {
   let imports = 0;

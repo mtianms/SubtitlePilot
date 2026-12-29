@@ -159,7 +159,7 @@
         <img src="assets/logo.svg" width="26" height="26" alt="" />
         <span class="header-brand-copy">
           <span>SubtitlePilot</span>
-          <small class="header-version">V1.2.0</small>
+          <small class="header-version">V1.3.0</small>
         </span>
       </h1>
       <div class="header-right">
@@ -460,13 +460,13 @@
       <details class="format-section control-group">
         <summary>
           <strong>Subtitle Format</strong>
-          <span id="format-summary" class="disclosure-note">Auto wrap · Remove punctuation · Original case</span>
+          <span id="format-summary" class="disclosure-note">Smart Auto · Remove punctuation · Original case</span>
         </summary>
         <div class="formatter-panel">
           <div class="formatter-slider-row">
             <label for="max-words-per-line-slider" class="mini-label">Words/line</label>
             <input type="range" id="max-words-per-line-slider" class="slider-input" min="0" max="12" step="1" value="0"
-              aria-valuetext="Auto" title="Maximum words per caption line. Auto wraps by text length. Captions use up to two lines." />
+              aria-valuetext="Auto" title="Auto uses sentence breaks, short pauses and duration. Set a number for words per line. Up to two lines per caption." />
             <span id="max-words-per-line-value" class="slider-value">Auto</span>
           </div>
 
@@ -496,11 +496,15 @@
         </div>
       </details>
 
-      <details class="vocabulary-section control-group">
+      <details id="vocabulary-section" class="vocabulary-section control-group">
         <summary><strong>Vocabulary</strong> <span id="vocabulary-summary" class="disclosure-note">Optional</span></summary>
-        <input type="text" id="vocabulary-input" class="text-input" maxlength="400" autocomplete="off"
-          aria-label="Vocabulary" placeholder="Names, brands, terms (optional)"
-          title="Whisper prefers these spellings for names and terms it hears." />
+        <div class="vocabulary-editor">
+          <textarea id="vocabulary-input" class="text-input" rows="4" maxlength="400" autocomplete="off"
+            aria-label="Vocabulary" aria-describedby="vocabulary-hint vocabulary-error"
+            placeholder="Correct spellings in your captions.&#10;Separate terms by commas or lines.&#10;e.g. After Effects, DaVinci Resolve"></textarea>
+          <span id="vocabulary-hint" hidden>Enter preferred spellings, one per line or separated by commas. For different words, put each source =&gt; replacement rule on its own line.</span>
+          <p id="vocabulary-error" aria-live="polite"></p>
+        </div>
       </details>
       <!-- Result notice, progress, and actions -->
       <footer id="transcribe-footer" class="transcribe-button-container" aria-label="Transcription actions">

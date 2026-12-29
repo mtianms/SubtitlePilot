@@ -224,6 +224,8 @@
     logContainer: document.getElementById("log-container"),
     maxWordsPerLineSlider: document.getElementById("max-words-per-line-slider"),
     maxWordsPerLineValue: document.getElementById("max-words-per-line-value"),
+    vocabularySection: document.getElementById("vocabulary-section"),
+    vocabularyError: document.getElementById("vocabulary-error"),
     vocabularyInput: document.getElementById("vocabulary-input"),
     formatSummary: document.getElementById("format-summary"),
     vocabularySummary: document.getElementById("vocabulary-summary"),
@@ -484,14 +486,20 @@
     const words = Number(elements.maxWordsPerLineSlider.value);
     const { removePunctuation, capitalizeSentences, removeCapitalization } = state.formatterOptions;
     elements.formatSummary.textContent = [
-      words ? `Max ${words} words/line` : "Auto wrap",
+      words ? `Max ${words} words/line` : "Smart Auto",
       removePunctuation ? "Remove punctuation" : "Keep punctuation",
       capitalizeSentences ? "Capitalize" : removeCapitalization ? "Lowercase" : "Original case",
     ].join(" · ");
   }
 
   function renderVocabularySummary() {
-    elements.vocabularySummary.textContent = elements.vocabularyInput.value.trim() ? "Custom terms" : "Optional";
+    if (!DirectAPI) return "";
+    const { prompt, rules, error } = DirectAPI.parseVocabulary(elements.vocabularyInput.value);
+    elements.vocabularySummary.textContent = error ||
+      (rules.length ? `Auto Replace: ${rules.length}` : prompt ? "Custom terms" : "Optional");
+    elements.vocabularyError.textContent = error;
+    elements.vocabularyInput.setAttribute("aria-invalid", String(Boolean(error)));
+    return error;
   }
 
   function toJsxString(value) {
@@ -1500,6 +1508,14 @@
       log("Download the selected model from the model dropdown first.", "warning");
       return;
     }
+    const prompt = elements.vocabularyInput.value || "";
+    const vocabularyError = renderVocabularySummary();
+    if (vocabularyError) {
+      elements.vocabularySection.open = true;
+      elements.vocabularyInput.focus();
+      log(vocabularyError, "error");
+      return;
+    }
 
     state.operationInProgress = true;
     state.cancelRequested = false;
@@ -1566,15 +1582,11 @@
       }
 
       logVerbose("Starting transcription after Premiere confirmed the audio export");
-      await runTranscription(audioPath, projectPath, sequenceName, {
-        maxSubtitleEndTime:
-          exportResult && typeof exportResult === "object"
-            ? exportResult.timelineDurationSeconds
-            : null,
-        timelineInPointSeconds:
-          exportResult && typeof exportResult === "object"
-            ? exportResult.timelineInPointSeconds
-            : 0,
+      const durations = [exportResult.timelineDurationSeconds, exportResult.wavDurationSeconds]
+        .filter((duration) => Number.isFinite(duration) && duration > 0);
+      await runTranscription(audioPath, projectPath, sequenceName, prompt, {
+        maxSubtitleEndTime: durations.length ? Math.min(...durations) : undefined,
+        timelineInPointSeconds: exportResult.timelineInPointSeconds,
       }, sequenceContext);
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
@@ -2147,6 +2159,7 @@
         success: true,
         audioPath: outputWav,
         timelineDurationSeconds,
+        wavDurationSeconds: stats.wavDurationSeconds,
         timelineInPointSeconds,
         usedInOutRange: !!(metadata && metadata.usedInOutRange),
       });
@@ -2210,6 +2223,7 @@
     audioPath,
     projectPath,
     sequenceName,
+    prompt,
     exportMeta = {},
     sequenceContext = null,
   ) {
@@ -2263,7 +2277,7 @@
           // 'gpu' means force GPU, 'cpu' means force CPU
           useGpu: getEffectiveDevice() !== "cpu",
           maxWordsPerLine: Number(elements.maxWordsPerLineSlider.value),
-          prompt: String((elements.vocabularyInput && elements.vocabularyInput.value) || "").trim(),
+          prompt,
           formatterOptions: getFormatterOptionsFromUI(),
           maxSubtitleEndTime: Number.isFinite(
             Number(exportMeta.maxSubtitleEndTime),

@@ -49,7 +49,7 @@ Because the ZXP already includes the Whisper runtime, you do not need to run `se
 | Caption just one part of the sequence | Set In and Out points in Premiere, then turn on **Use In/Out**. Leave it off to caption the whole sequence. |
 | Set the spoken language yourself | Change **Language** from **Auto Detect** to the language spoken in the clip. |
 | Change how the captions read | Open **Subtitle Format**. Leave **Words/line** on **Auto** for automatic wrapping, or choose a word limit. You can also adjust punctuation and sentence capitalization. |
-| Help Whisper recognize names or jargon | Enter a short list in **Vocabulary**, up to 400 characters. |
+| Keep names and jargon consistent | Enter preferred spellings in **Vocabulary**, one per line or separated by commas (400 characters total). `After Effects` guides Whisper and corrects variants like `after-effects` offline. To fix a different phrase, add a rule on its own line: `after effect => After Effects`. |
 | Keep a separate subtitle file | Check **Keep SRT file** before you start. |
 
 The status line above the main button tracks progress or reports errors. You can click **Cancel** at any point; if Premiere is still exporting audio, the panel waits for the export to finish before cleaning up.

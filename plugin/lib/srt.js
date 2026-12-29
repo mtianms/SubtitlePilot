@@ -6,6 +6,7 @@
  */
 
 const { normalizeFormatterOptions } = require("./utils");
+const { timingKey, splitWordRange } = require("./whisper-timing");
 
 /**
  * Parse SRT timestamp to seconds
@@ -32,10 +33,11 @@ function parseTime(timeStr) {
  * @returns {string} Timestamp string (HH:MM:SS,mmm)
  */
 function formatTime(seconds) {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  const ms = Math.floor((seconds % 1) * 1000);
+  const totalMs = Math.round(seconds * 1000);
+  const h = Math.floor(totalMs / 3600000);
+  const m = Math.floor((totalMs % 3600000) / 60000);
+  const s = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
 }
 
@@ -43,6 +45,7 @@ function formatTime(seconds) {
 const AUTO_LINE_CHARS = 42;
 const MAX_LINES = 2;
 const MIN_CAPTION_SECONDS = 5 / 6;
+const MAX_SMART_SECONDS = 6;
 const CHAIN_GAP_SECONDS = 0.25;
 // Scripts written without spaces between words; captions there break between characters.
 const UNSPACED_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
@@ -182,16 +185,81 @@ function splitBalanced(units, separator, parts, maxLength = Infinity) {
   return groups;
 }
 
+function smartGroups(units, separator, lineLimit, span, smart) {
+  let wanted = Math.ceil(units.join(separator).length / (lineLimit * MAX_LINES));
+  if (smart) {
+    wanted = Math.max(wanted, Math.ceil(span / MAX_SMART_SECONDS));
+    if (span >= 3 && units.some((unit, index) =>
+      index >= 1 && index < units.length - 2 && SENTENCE_BREAK_AFTER.test(unit))) {
+      wanted = Math.max(wanted, 2);
+    }
+  }
+  const affordable = Math.max(1, Math.floor(span / MIN_CAPTION_SECONDS));
+  return splitBalanced(units, separator, Math.min(wanted, affordable, units.length), lineLimit * MAX_LINES);
+}
+
+function smartLines(group, separator, lineLimit, length) {
+  const lineCount = Math.min(MAX_LINES, group.length, Math.ceil(length / lineLimit));
+  return splitBalanced(group, separator, lineCount, lineLimit).map((line) => line.join(separator));
+}
+
+function manualLines(group, separator, maxWordsPerLine) {
+  const lines = [];
+  for (let i = 0; i < group.length; i += maxWordsPerLine) {
+    lines.push(group.slice(i, i + maxWordsPerLine).join(separator));
+  }
+  return lines;
+}
+
+function timedCaptions(words, maxWordsPerLine, endMs) {
+  for (let i = 0; i < words.length; i++) {
+    const { start, end } = words[i];
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+        Math.min(end, endMs) <= start || (i && start < words[i - 1].end)) return null;
+  }
+
+  const result = [];
+  let first = 0;
+  for (let i = 1; i <= words.length; i++) {
+    if (i < words.length && words[i].start - words[i - 1].end < 500) continue;
+    const units = words.slice(first, i).map((word) => word.text);
+    if (maxWordsPerLine > 0) {
+      for (let at = 0; at < units.length; at += 2 * maxWordsPerLine) {
+        const group = units.slice(at, at + 2 * maxWordsPerLine);
+        emit(group, manualLines(group, " ", maxWordsPerLine));
+      }
+    } else {
+      const span = (Math.min(endMs, words[i - 1].end) - words[first].start) / 1000;
+      for (const group of smartGroups(units, " ", AUTO_LINE_CHARS, span, true)) {
+        emit(group, smartLines(group, " ", AUTO_LINE_CHARS, group.join(" ").length));
+      }
+    }
+  }
+  function emit(group, lines) {
+    const start = words[first].start / 1000;
+    first += group.length;
+    const speechEndMs = Math.min(endMs, words[first - 1].end);
+    result.push({ start, end: speechEndMs / 1000, speechEndMs, lines });
+  }
+  return result;
+}
+
 /**
  * Re-cut Whisper segments into two-line captions using automatic text wrapping or a maximum
  * number of words per line.
  * @param {string} srtContent - SRT content
- * @param {object} [options] - { maxWordsPerLine }
+ * @param {object} [options] - { maxWordsPerLine, timings, maxSubtitleEndTime, timingStats }
  * @returns {string} SRT content
  */
-function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
+function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleEndTime, timingStats } = {}) {
   const parsed = parseSrtBlocks(srtContent)
     .filter((block) => block.endTime > block.startTime)
+    .map((block) => {
+      const words = timings?.get(blockTimingKey(block));
+      if (matchingWords(words, block.text) && tokenize(block.text).separator) block.words = words;
+      block.sourceCount = 1;
+      return block;
+    })
     .sort((a, b) => a.startTime - b.startTime || a.endTime - b.endTime);
   const blocks = [];
   for (const block of parsed) {
@@ -200,11 +268,49 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
       previous.endTime = Math.max(previous.endTime, block.endTime);
       previous.text = `${previous.text} ${block.text}`;
       previous.forceAutomatic = true;
+      previous.words = null;
+      previous.sourceCount += block.sourceCount;
     } else {
       blocks.push({ ...block });
     }
   }
   if (blocks.length === 0) return srtContent;
+
+  const smart = maxWordsPerLine === 0;
+  if (smart) {
+    let count = 0;
+    for (const block of blocks) {
+      const previous = blocks[count - 1];
+      if (previous && !previous.forceAutomatic && !block.forceAutomatic) {
+        const bothTimed = previous.words && block.words;
+        const gap = bothTimed
+          ? (block.words[0].start - previous.words[previous.words.length - 1].end) / 1000
+          : Math.round((block.startTime - previous.endTime) * 1000) / 1000;
+        if (Boolean(previous.words) === Boolean(block.words) &&
+            gap >= 0 && gap < CHAIN_GAP_SECONDS &&
+            !endsSentence(previous.text) &&
+            (previous.endTime - previous.startTime < MIN_CAPTION_SECONDS ||
+              block.endTime - block.startTime < MIN_CAPTION_SECONDS) &&
+            block.endTime - previous.startTime <= MAX_SMART_SECONDS &&
+            tokenize(previous.text).separator && tokenize(block.text).separator) {
+          const { units } = tokenize(`${previous.text} ${block.text}`);
+          const text = units.join(" ");
+          if (text.length <= AUTO_LINE_CHARS ||
+              (text.length <= AUTO_LINE_CHARS * MAX_LINES + 1 &&
+                splitBalanced(units, " ", MAX_LINES, AUTO_LINE_CHARS)
+                  .every((line) => line.join(" ").length <= AUTO_LINE_CHARS))) {
+            previous.text = text;
+            previous.endTime = Math.max(previous.endTime, block.endTime);
+            if (bothTimed) previous.words = previous.words.concat(block.words);
+            previous.sourceCount += block.sourceCount;
+            continue;
+          }
+        }
+      }
+      blocks[count++] = block;
+    }
+    blocks.length = count;
+  }
 
   const captions = [];
   let wordSegmenter;
@@ -263,6 +369,16 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
       nextBlock.startTime < block.endTime
       ? nextBlock.startTime
       : block.endTime;
+    if (block.words && !block.forceAutomatic) {
+      const endMs = Math.round(Math.min(effectiveEnd, maxSubtitleEndTime ?? Infinity) * 1000);
+      const aligned = timedCaptions(block.words, maxWordsPerLine, endMs);
+      if (aligned) {
+        if (timingStats) timingStats.matched += block.sourceCount;
+        for (const caption of aligned) captions.push(caption);
+        continue;
+      }
+    }
+    if (timingStats) timingStats.fallback += block.sourceCount;
     const span = effectiveEnd - block.startTime;
     if (!automatic && span / cueCount < 0.002) automatic = true;
 
@@ -270,26 +386,23 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
       const lineLimit = separator
         ? AUTO_LINE_CHARS
         : Math.max(8, Math.round(AUTO_LINE_CHARS * UNSPACED_LINE_FACTOR));
-      const textLength = units.join(separator).length;
-      const duration = block.endTime - block.startTime;
-      const wanted = Math.ceil(textLength / (lineLimit * MAX_LINES));
-      const affordable = Math.max(1, Math.floor(duration / MIN_CAPTION_SECONDS));
-      const groups = splitBalanced(
-        units,
-        separator,
-        Math.min(wanted, affordable, units.length),
-        lineLimit * MAX_LINES,
-      );
+      const groups = smartGroups(units, separator, lineLimit, span, smart);
       const lengths = groups.map((group) => group.join(separator).length);
       const lengthSum = lengths.reduce((sum, length) => sum + length, 0) || 1;
       let start = block.startTime;
       groups.forEach((group, index) => {
-        const end = index === groups.length - 1
-          ? block.endTime
-          : start + duration * (lengths[index] / lengthSum);
-        const lineCount = Math.min(group.length, Math.ceil(lengths[index] / lineLimit));
-        const lines = splitBalanced(group, separator, lineCount, lineLimit)
-          .map((line) => line.join(separator));
+        const remaining = groups.length - index - 1;
+        let end = remaining ? start + span * (lengths[index] / lengthSum) : effectiveEnd;
+        if (smart && remaining) {
+          let earliest = start + MIN_CAPTION_SECONDS;
+          let latest = effectiveEnd - remaining * MIN_CAPTION_SECONDS;
+          if (span <= groups.length * MAX_SMART_SECONDS) {
+            earliest = Math.max(earliest, effectiveEnd - remaining * MAX_SMART_SECONDS);
+            latest = Math.min(latest, start + MAX_SMART_SECONDS);
+          }
+          end = Math.max(earliest, Math.min(latest, end));
+        }
+        const lines = smartLines(group, separator, lineLimit, lengths[index]);
         captions.push({ start, end, lines });
         start = end;
       });
@@ -305,10 +418,7 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
       const end = cueIndex === cueCount - 1
         ? effectiveEnd
         : block.startTime + (cueIndex + 1) * span / cueCount;
-      const lines = [];
-      for (let wordIndex = 0; wordIndex < group.length; wordIndex += maxWordsPerLine) {
-        lines.push(group.slice(wordIndex, wordIndex + maxWordsPerLine).join(separator));
-      }
+      const lines = manualLines(group, separator, maxWordsPerLine);
       captions.push({ start, end, lines });
     }
   }
@@ -316,6 +426,14 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0 } = {}) {
   for (let i = 0; i < captions.length; i++) {
     const caption = captions[i];
     const next = captions[i + 1];
+    if (caption.speechEndMs !== undefined) {
+      const nextMs = next ? Math.round(next.start * 1000) : Infinity;
+      const limit = Math.min(nextMs, Math.round((maxSubtitleEndTime ?? Infinity) * 1000), caption.speechEndMs + 200);
+      let end = Math.min(limit, Math.max(caption.speechEndMs, Math.round((caption.start + MIN_CAPTION_SECONDS) * 1000)));
+      if (nextMs - end < CHAIN_GAP_SECONDS * 1000 && nextMs <= limit) end = nextMs;
+      caption.end = end / 1000;
+      continue;
+    }
     if (next && caption.end > next.start) caption.end = next.start;
     if (caption.end - caption.start < MIN_CAPTION_SECONDS) {
       const limit = next ? Math.max(next.start, caption.end) : Infinity;
@@ -361,19 +479,113 @@ function removeHallucinations(srtContent, silent = null) {
   return kept.length === blocks.length ? srtContent : renumberSrtBlocks(kept);
 }
 
+function blockTimingKey(block, text = block.text) {
+  return timingKey(Math.round(block.startTime * 1000), Math.round(block.endTime * 1000), text);
+}
+
+function matchingWords(words, text) {
+  return words && words.map((word) => word.text).join(" ") === text;
+}
+
+function timingChanges(timings) {
+  if (!timings?.size) return null;
+  const changed = new Set();
+  const outputs = new Map();
+  return {
+    words(block) {
+      return timings.get(blockTimingKey(block));
+    },
+    record(block, text, words) {
+      const before = blockTimingKey(block);
+      const after = blockTimingKey(block, text);
+      if (before !== after) changed.add(before);
+      if (text) outputs.set(after, outputs.has(after) ? null : matchingWords(words, text) ? words : null);
+    },
+    finish() {
+      for (const key of changed) timings.delete(key);
+      for (const [key, words] of outputs) {
+        if (words) timings.set(key, words);
+        else timings.delete(key);
+      }
+    },
+  };
+}
+
+function replaceTimedWords(text, words, edits) {
+  if (!matchingWords(words, text)) return null;
+  const units = [...text.matchAll(/\S+/g)];
+  const result = [];
+  let cursor = 0;
+  for (const { start, end, replacement } of edits) {
+    let first = cursor;
+    while (first < units.length && units[first].index + units[first][0].length <= start) first++;
+    if (first === units.length || units[first].index > start) return null;
+    let last = first;
+    while (last + 1 < units.length && units[last + 1].index < end) last++;
+    const unitEnd = units[last].index + units[last][0].length;
+    if (end > unitEnd) return null;
+    result.push(...words.slice(cursor, first));
+    const texts = `${text.slice(units[first].index, start)}${replacement}${text.slice(end, unitEnd)}`
+      .trim().split(/\s+/).filter(Boolean);
+    result.push(...splitWordRange(texts, words[first].start, words[last].end));
+    cursor = last + 1;
+  }
+  return result.concat(words.slice(cursor));
+}
+
+function applyVocabularyRules(srtContent, rules, timings) {
+  if (!rules.length) return srtContent;
+  const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const variants = rules.map(({ from, to, automatic = false }) => {
+    let source = escapeRegExp(from);
+    if (automatic) {
+      // Only vary separators at existing word boundaries, not inside ordinary words.
+      const parts = from.replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ").split(/[\s\p{Pd}]+/u);
+      if (parts.every(Boolean)) source = parts.map(escapeRegExp).join("[\\s\\p{Pd}]*");
+    }
+    return { source, to, automatic, letters: from.replace(/[\s\p{Pd}]/gu, "").length, size: from.length };
+  }).sort((a, b) => b.letters - a.letters || a.automatic - b.automatic || b.size - a.size);
+  const alternatives = variants.map(({ source }) => `(${source})`);
+  const word = "\\p{L}\\p{M}\\p{N}_";
+  const pattern = new RegExp(`(^|[^${word}])(?:${alternatives.join("|")})(?![${word}])`, "giu");
+  const changes = timingChanges(timings);
+  const content = parseSrtBlocks(srtContent).map((item) => {
+    const { block, lines, timeLineIndex, text } = item;
+    const words = changes?.words(item);
+    const edits = [];
+    const replaced = text.replace(pattern, (match, prefix, ...groups) => {
+      const offset = groups[groups.length - 2];
+      const index = groups.findIndex((group) => group !== undefined);
+      const replacement = variants[index].to;
+      if (words && match.slice(prefix.length) !== replacement) {
+        edits.push({ start: offset + prefix.length, end: offset + match.length, replacement });
+      }
+      return prefix + replacement;
+    });
+    if (changes) {
+      changes.record(item, replaced.replace(/\s+/g, " ").trim(),
+        replaced === text || !words ? words : replaceTimedWords(text, words, edits));
+    }
+    return replaced === text ? block : [...lines.slice(0, timeLineIndex + 1), replaced].join("\n");
+  }).join("\n\n");
+  changes?.finish();
+  return content;
+}
+
 /**
  * Normalize caption text without touching SRT indices or timestamps.
  * Removes Unicode punctuation and normalizes whitespace when enabled.
  * @param {string} srtContent - Original SRT content
  * @returns {string} Cleaned SRT content
  */
-function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions()) {
+function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions(), timings) {
   const content = srtContent.replace(/\r\n/g, "\n");
   const blocks = content.trim().split(/\n\s*\n/);
 
   if (blocks.length === 0) return srtContent;
 
   let startsSentence = true;
+  const changes = timingChanges(timings);
   const items = blocks.map((block) => {
     const lines = block.split("\n");
     const timeLineIndex = lines.findIndex((line) => line.includes("-->"));
@@ -387,8 +599,35 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
       if (cleaned) text.push(cleaned);
     }
 
+    if (changes) {
+      const item = parseSrtBlocks(block)[0];
+      if (item) {
+        const cleaned = text.join(" ");
+        const words = changes.words(item);
+        let adjusted = words;
+        if (cleaned !== item.text && matchingWords(words, item.text)) {
+          const units = cleaned ? cleaned.split(" ") : [];
+          let cursor = 0;
+          adjusted = [];
+          for (const word of words) {
+            const parts = formatter.removePunctuation ? stripEdgePunctuation(word.text).split(" ").filter(Boolean) : [word.text];
+            const replacements = units.slice(cursor, cursor + parts.length);
+            if (replacements.length !== parts.length) {
+              adjusted = null;
+              break;
+            }
+            cursor += parts.length;
+            adjusted.push(...splitWordRange(replacements, word.start, word.end));
+          }
+          if (cursor !== units.length) adjusted = null;
+        }
+        changes.record(item, cleaned, adjusted);
+      }
+    }
+
     return { block: [...lines.slice(0, timeLineIndex + 1), ...text].join("\n"), empty: text.length === 0 };
   });
+  changes?.finish();
   // A caption that was only punctuation (e.g. a "..." hallucination) would import as an empty caption.
   const kept = items.filter((item) => !item.empty);
   return kept.length === items.length
@@ -541,6 +780,7 @@ module.exports = {
   layoutCaptions,
   captionWindows,
   removeHallucinations,
+  applyVocabularyRules,
   normalizeSrtTextLines,
   trimSrtToMaxEndTime,
   removeDuplicateCaptions,

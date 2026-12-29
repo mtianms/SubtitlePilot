@@ -5,19 +5,51 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const srt = require("../plugin/lib/srt");
-const { normalizeFormatterOptions } = require("../plugin/lib/utils");
+const { normalizeFormatterOptions, parseVocabulary } = require("../plugin/lib/utils");
+
+test("text corrections carry absolute word windows through filtering and word splits", () => {
+  const { timingKey } = require("../plugin/lib/whisper-timing");
+  const block = "3\n00:00:02,000 --> 00:00:04,000\nafter effects. go—now!";
+  const input = "1\n00:00:00,000 --> 00:00:01,000\nsilent\n\n" + block + "\n\n" + block;
+  const filtered = srt.removeHallucinations(srt.removeDuplicateCaptions(input), [true, false]);
+  const key = (text) => timingKey(2000, 4000, text);
+  const timings = new Map([[key("after effects. go—now!"), [
+    {text:"after",start:2100,end:2300}, {text:"effects.",start:2350,end:2600},
+    {text:"go—now!",start:2800,end:3400},
+  ]]]);
+  const { rules } = parseVocabulary("after effects => AfterEffects\ngo => go right");
+  const corrected = srt.applyVocabularyRules(filtered, rules, timings);
+  assert.equal(corrected, srt.applyVocabularyRules(filtered, rules));
+  assert.deepEqual(timings.get(key("AfterEffects. go right—now!"))[0], {text:"AfterEffects.",start:2100,end:2600});
+  const formatter = normalizeFormatterOptions({ capitalizeSentences: true, removePunctuation: true });
+  const cleaned = srt.normalizeSrtTextLines(corrected, formatter, timings);
+  assert.equal(cleaned, srt.normalizeSrtTextLines(corrected, formatter));
+  assert.deepEqual(timings.get(key("AfterEffects Go right now")), [
+    {text:"AfterEffects",start:2100,end:2600}, {text:"Go",start:2800,end:2900},
+    {text:"right",start:2900,end:3213}, {text:"now",start:3213,end:3400},
+  ]);
+  assert.equal(timings.size, 1);
+});
+
+test("Smart chains only compatible speech windows and keeps a long spoken word intact", () => {
+  const { timingKey } = require("../plugin/lib/whisper-timing");
+  const input = "1\n00:00:00,000 --> 00:00:00,400\none\n\n2\n00:00:00,400 --> 00:00:01,300\ntwo";
+  const first = [timingKey(0, 400, "one"), [{ text: "one", start: 100, end: 200 }]];
+  const second = (start) => [timingKey(400, 1300, "two"), [{ text: "two", start, end: 1100 }]];
+  const windows = (entries) => srt.captionWindows(srt.layoutCaptions(input, { timings: new Map(entries) }));
+  assert.deepEqual(windows([first, second(420)]), [{ start: 0.1, end: 1.1 }]);
+  assert.deepEqual(windows([first, second(700)]), [{ start: 0.1, end: 0.4 }, { start: 0.7, end: 1.3 }]);
+  assert.deepEqual(windows([first]), [{ start: 0.1, end: 0.4 }, { start: 0.4, end: 1.3 }]);
+  const long = "1\n00:00:00,000 --> 00:00:09,000\nlong";
+  const timings = new Map([[timingKey(0, 9000, "long"), [{text:"long",start:250,end:8500}]]]);
+  assert.deepEqual(srt.captionWindows(srt.layoutCaptions(long, { timings })), [{ start: 0.25, end: 8.5 }]);
+});
 
 test("parseTime and formatTime round-trip", () => {
-  // formatTime floors to milliseconds, so assert within 1ms tolerance.
-  const samples = [0, 1, 1.5, 59.999, 3661.234];
-  for (const seconds of samples) {
-    const formatted = srt.formatTime(seconds);
-    const parsed = srt.parseTime(formatted);
-    assert.ok(
-      Math.abs(parsed - seconds) < 0.001,
-      `expected ~${seconds}, got ${parsed} from ${formatted}`,
-    );
+  for (const seconds of [0, 1.001, 59.999, 3600.123]) {
+    assert.equal(srt.parseTime(srt.formatTime(seconds)), seconds);
   }
+  assert.equal(srt.formatTime(59.9996), "00:01:00,000");
 });
 
 test("parseTime handles malformed input", () => {
@@ -28,6 +60,33 @@ test("parseTime handles malformed input", () => {
 
 const caption = (index, start, end, text) => `${index}\n${start} --> ${end}\n${text}`;
 const textOf = (block) => block.split("\n").slice(2);
+
+test("Vocabulary replaces longest terms once and respects Unicode and cue boundaries", () => {
+  const rules = [
+    { from: "chat", to: "pesan" },
+    { from: "chat gpt", to: "ChatGPT" },
+    { from: "ChatGPT", to: "bot" },
+    { from: "C++", to: "$1" },
+  ];
+  const timed = "00:00:00,125 --> 00:00:01,000";
+  const input = `7\n${timed}\nCHAT\nGPT, chat chatting ChatGPT\n\n9\n${timed}\nC++ échat chat\u0301 chatⅣ chat_ chat`;
+  assert.equal(srt.applyVocabularyRules(input, rules),
+    `7\n${timed}\nChatGPT, pesan chatting bot\n\n9\n${timed}\n$1 échat chat\u0301 chatⅣ chat_ pesan`);
+  assert.equal(srt.applyVocabularyRules(`7\n${timed}\nchat\n\n9\n${timed}\ngpt`, rules),
+    `7\n${timed}\npesan\n\n9\n${timed}\ngpt`);
+});
+
+test("preferred spellings match local variants without guessing or overriding explicit rules", () => {
+  const time = "00:00:00,000";
+  const end = "00:00:01,000";
+  const cue = (text) => caption(1, time, end, text);
+  const { rules } = parseVocabulary("ChatGPT, Premiere Pro, C++\nchat-gpt => exact");
+  assert.equal(srt.applyVocabularyRules(cue(
+    "chat\nGPT, chat-gpt chat–gpt CHATGPT; premierepro c++; cat GPT, xChatGPT, ChatGPT2",
+  ), rules), cue(
+    "ChatGPT, exact ChatGPT ChatGPT; Premiere Pro C++; cat GPT, xChatGPT, ChatGPT2",
+  ));
+});
 
 test("layoutCaptions keeps a short segment as one caption", () => {
   const input = caption(1, "00:00:00,000", "00:00:02,000", " short caption");
@@ -52,10 +111,58 @@ test("layoutCaptions re-cuts a long segment into two-line Auto captions with tim
 test("Auto prefers sentence endings over commas when line balance is close", () => {
   const text = "aaa bbb ccc ddddddd, yes. ffff gggg hhhhhhhh";
   const lines = textOf(srt.layoutCaptions(
-    caption(1, "00:00:00,000", "00:00:04,000", text),
+    caption(1, "00:00:00,000", "00:00:02,000", text),
   ));
   assert.deepEqual(lines, ["aaa bbb ccc ddddddd, yes.", "ffff gggg hhhhhhhh"]);
-  assert.equal(lines.join(" "), text);
+  const cues = srt.layoutCaptions(caption(1, "00:00:00,000", "00:00:04,000", text));
+  assert.deepEqual(cues.split("\n\n").map(textOf), lines.map((line) => [line]));
+});
+
+test("Smart joins only eligible neighbors", () => {
+  for (const [left, nextStart, expected] of [
+    ["Saya", "00:00:00,600", [["Saya mau pergi"]]],
+    ["Saya", "00:00:00,750", [["Saya"], ["mau pergi"]]],
+    ["Saya.", "00:00:00,600", [["Saya."], ["mau pergi"]]],
+    ["東京", "00:00:00,600", [["東京"], ["mau pergi"]]],
+  ]) {
+    const input = [
+      caption(1, "00:00:00,000", "00:00:00,500", left),
+      caption(2, nextStart, "00:00:02,000", "mau pergi"),
+    ].join("\n\n");
+    const result = srt.layoutCaptions(input);
+    assert.deepEqual(result.split("\n\n").map(textOf), expected);
+    if (expected.length === 1) {
+      assert.equal(result, caption(1, "00:00:00,000", "00:00:02,000", "Saya mau pergi"));
+    }
+    assert.equal(srt.layoutCaptions(input, { maxWordsPerLine: 2 }).split("\n\n").length, 2);
+  }
+});
+
+test("Smart cuts short text at sentence and duration boundaries", () => {
+  const sentence = caption(1, "00:00:00,000", "00:00:04,000", "Kami datang. Mereka pergi.");
+  assert.deepEqual(srt.layoutCaptions(sentence).split("\n\n").map(textOf), [
+    ["Kami datang."], ["Mereka pergi."],
+  ]);
+  const long = caption(1, "00:00:00,000", "00:00:10,000", "satu dua tiga empat");
+  const cues = srt.layoutCaptions(long).split("\n\n");
+  assert.equal(cues.length, 2);
+  for (const cue of cues) {
+    const [start, end] = cue.split("\n")[1].split(" --> ").map(srt.parseTime);
+    assert.ok(end > start && end - start <= 6);
+  }
+});
+
+test("Smart retains dense and overlapping text in at most two lines per cue", () => {
+  const text = "satu dua tiga empat ".repeat(12).trim();
+  for (const end of ["00:00:01,000", "00:00:10,000"]) {
+    const dense = caption(1, "00:00:00,000", end, text);
+    const next = caption(2, "00:00:01,000", "00:00:03,000", "terakhir");
+    const cues = srt.layoutCaptions(`${dense}\n\n${next}`).split("\n\n");
+    assert.equal(cues.length, 2);
+    assert.ok(textOf(cues[0]).length <= 2);
+    assert.equal(textOf(cues[0]).join(" "), text);
+    assert.deepEqual(textOf(cues[1]), ["terakhir"]);
+  }
 });
 
 test("layoutCaptions gives short captions 5/6 s, removes overlaps, and closes flicker gaps", () => {
@@ -169,7 +276,7 @@ test("manual layout segments unspaced words and falls back to Auto without Segme
   vm.runInNewContext(fs.readFileSync(require.resolve("../plugin/lib/srt"), "utf8"), {
     module: isolatedModule,
     exports: isolatedModule.exports,
-    require: (name) => name === "./utils" ? require("../plugin/lib/utils") : require(name),
+    require: require("node:module").createRequire(require.resolve("../plugin/lib/srt")),
     Intl: { Segmenter: undefined },
   });
   assert.equal(

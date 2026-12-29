@@ -146,6 +146,42 @@ function normalizeFormatterOptions(options = {}) {
 // VALIDATION UTILITIES
 // ============================================================================
 
+function parseVocabulary(value = "") {
+  const hints = [];
+  const rules = [];
+  const terms = new Map();
+  const sources = new Set();
+  const lines = value.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim();
+    if (!line) continue;
+    const parts = line.split(/=>|→/u);
+    if (parts.length === 1) {
+      hints.push(line);
+      for (const entry of line.split(",")) {
+        const term = entry.trim().replace(/\s+/g, " ");
+        if (term && !terms.has(term.toLowerCase())) terms.set(term.toLowerCase(), term);
+      }
+      continue;
+    }
+    const [from, to] = parts.map((part) => part.trim().replace(/\s+/g, " "));
+    const source = from.toLowerCase();
+    if (parts.length !== 2 || !from || !to || sources.has(source)) {
+      return {
+        prompt: "",
+        rules: [],
+        error: `Invalid Vocabulary rule on line ${index + 1}. Use a unique source => replacement.`,
+      };
+    }
+    sources.add(source);
+    rules.push({ from, to });
+    hints.push(to);
+  }
+  for (const to of terms.values()) rules.push({ from: to, to, automatic: true });
+  const prompt = hints.join(", ");
+  return { prompt: prompt.length <= MAX_PROMPT_LENGTH ? prompt : hints.join(" "), rules, error: "" };
+}
+
 /**
  * Validate transcription options
  * @param {object} options - Transcription options to validate
@@ -446,6 +482,7 @@ module.exports = {
   safeDestroyRequest,
   writeFileAtomic,
   normalizeFormatterOptions,
+  parseVocabulary,
 
   // Validation utilities
   validateTranscribeOptions,

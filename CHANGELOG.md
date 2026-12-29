@@ -1,6 +1,23 @@
 # Changelog
 
-## [1.2.0] - Unreleased
+## [1.3.0]
+
+### Added
+
+- Added offline word-level timing in Smart and manual layout. Captions start at the first spoken word when reliable timing is available.
+
+### Changed
+
+- Split captions at pauses of 500 ms or longer instead of filling the word quota across a silence.
+- Allow up to 200 ms of extra reading time after speech when there is room, without overlapping the next caption or running past the export.
+- Keep word timing through Vocabulary replacements and manual text formatting when the edited words can still be matched reliably.
+
+### Fixed
+
+- Map word timestamps back to their original WAV positions after silence removal. If word timing cannot be validated, the affected captions keep segment-based timing.
+- Bound caption ends by the shorter of the validated WAV and the selected timeline duration. For In/Out exports, SRT timestamps stay relative to the WAV; Premiere applies the In point only on import.
+
+## [1.2.0]
 
 ### Added
 

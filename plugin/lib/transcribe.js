@@ -18,6 +18,7 @@ const {
 } = require("./model-storage");
 const logger = require("./logger");
 const { peakLevelsDb } = require("./audio-levels");
+const { createVadClock, readWordTimings } = require("./whisper-timing");
 const {
   validateTranscribeOptions,
   estimateAudioDuration,
@@ -25,12 +26,14 @@ const {
   TRANSCRIBE_CONFIG,
   writeFileAtomic,
   normalizeFormatterOptions,
+  parseVocabulary,
   MODEL_INFO,
 } = require("./utils");
 const {
   layoutCaptions,
   captionWindows,
   removeHallucinations,
+  applyVocabularyRules,
   normalizeSrtTextLines,
   trimSrtToMaxEndTime,
   removeDuplicateCaptions,
@@ -168,7 +171,7 @@ async function prepareModelUnlocked(model, onProgress, onStatus, shouldCancel, o
  * @param {string} [options.language='auto'] - Language code or 'auto'
  * @param {boolean} [options.useGpu=true] - Whether to use GPU if available
  * @param {number} [options.maxWordsPerLine=0] - 0 for automatic wrapping; otherwise words per line
- * @param {string} [options.prompt] - Names and terms Whisper should spell this way
+ * @param {string} [options.prompt] - Raw Vocabulary terms and replacement rules
  * @param {number} [options.maxSubtitleEndTime] - Maximum valid subtitle end time in seconds
  * @param {function} onProgress - Progress callback (percent, message)
  * @param {function} onStatus - Status message callback
@@ -196,10 +199,11 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     language = "auto",
     useGpu = true,
     maxWordsPerLine = 0,
-    prompt = "",
     formatterOptions = {},
     maxSubtitleEndTime = null,
   } = options;
+  const { prompt, rules, error } = parseVocabulary(options.prompt);
+  if (error) throw new Error(error);
   const formatter = normalizeFormatterOptions(formatterOptions);
 
   const status = onStatus || ((msg) => logger.info(msg));
@@ -215,6 +219,8 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     phase: "preparing",
   };
   activeProcesses.set(jobId, jobState);
+  let workDir;
+  let recoverySrt;
 
   logger.info(`Starting transcription job: ${jobId}`);
   logger.debug(`Audio: ${audioPath}, Model: ${model}, Language: ${language}`);
@@ -265,23 +271,14 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     // Step 3: Run Whisper
     const modelPath = paths.getModelPath(model);
     const srtOutputPath = outputPath.replace(/\.[^/.]+$/, "");
-
-    // Read exported audio duration before building args so timeline metadata can
-    // be validated. Premiere may expose ticks as numeric strings on some hosts.
-    const audioDuration = await estimateAudioDuration(audioPath);
-    let effectiveMaxSubtitleEndTime =
-      maxSubtitleEndTime && maxSubtitleEndTime > 0 ? maxSubtitleEndTime : null;
-
-    if (
-      effectiveMaxSubtitleEndTime &&
-      audioDuration > 0 &&
-      effectiveMaxSubtitleEndTime > audioDuration + 1
-    ) {
-      logger.warn(
-        `Ignoring oversized timeline duration ${effectiveMaxSubtitleEndTime.toFixed(3)}s; exported audio is ${audioDuration.toFixed(3)}s`,
-      );
-      effectiveMaxSubtitleEndTime = audioDuration;
+    const fullJson = /^whisper-cli(?:\.exe)?$/i.test(path.basename(whisperBinary.path));
+    if (fullJson) {
+      workDir = await fs.promises.mkdtemp(path.join(path.dirname(outputPath), ".subtitlepilot-"));
     }
+
+    // The estimate is for progress only; the panel supplies the validated export bound.
+    const audioDuration = await estimateAudioDuration(audioPath);
+    const effectiveMaxSubtitleEndTime = maxSubtitleEndTime;
 
     const args = [
       "-m",
@@ -310,6 +307,7 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     ];
 
     let processingMode = whisperBinary.type;
+    if (fullJson) args.push("-ojf");
     // Force CPU mode if not using GPU (whisper.cpp will use CUDA by default if available)
     if (processingMode === "cpu") {
       args.push("-ng"); // --no-gpu flag
@@ -323,8 +321,8 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       args.push("-l", language);
     }
 
-    if (prompt.trim()) {
-      args.push("--prompt", prompt.trim());
+    if (prompt) {
+      args.push("--prompt", prompt);
     }
 
     logger.debug(`Whisper args: ${args.join(" ")}`);
@@ -348,6 +346,10 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     if (jobState.cancelled) throw new Error("Transcription cancelled");
 
     const runWhisper = (whisperArgs) => new Promise((resolve, reject) => {
+      const basename = workDir ? path.join(workDir, processingMode === "cpu" ? "cpu" : "gpu") : srtOutputPath;
+      whisperArgs = whisperArgs.slice();
+      whisperArgs[whisperArgs.indexOf("-of") + 1] = basename;
+      const vadClock = fullJson ? createVadClock() : null;
       const proc = spawn(whisperBinary.path, whisperArgs, {
         windowsHide: true,
         cwd: paths.BIN_DIR,
@@ -467,6 +469,7 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       proc.stderr.on("data", (data) => {
         if (jobState.cancelled) return;
         const chunk = data.toString();
+        vadClock?.push(chunk);
         stderr = appendLimited(
           stderr,
           chunk,
@@ -493,7 +496,7 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
 
         if (code === 0) {
           logger.info(`Transcription completed successfully: ${jobId}`);
-          settleResolve({ success: true, stdout, stderr });
+          settleResolve({ stdout, stderr, basename, clock: vadClock?.finish() });
         } else {
           const outOfMemory = /out of memory/i.test(stderr);
           const shortError = outOfMemory
@@ -531,9 +534,18 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     const detectedLanguage = detectedMatch ? detectedMatch[1].toLowerCase() : null;
 
     // Step 4: Verify output
-    const finalSrtPath = srtOutputPath + ".srt";
-    if (!fs.existsSync(finalSrtPath)) {
+    const finalSrtPath = fullJson ? outputPath : srtOutputPath + ".srt";
+    const attemptSrt = whisperOutput.basename + ".srt";
+    if (!fs.existsSync(attemptSrt)) {
       throw new Error("SRT file was not created");
+    }
+    if (fullJson) {
+      try {
+        await fs.promises.rename(attemptSrt, finalSrtPath);
+      } catch (error) {
+        recoverySrt = attemptSrt;
+        throw new Error(`Could not move SRT: ${error.message}. Recover it at ${recoverySrt}`);
+      }
     }
 
     // Check file size before reading to avoid OOM on massive files
@@ -552,15 +564,35 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       srtContent = fs.readFileSync(finalSrtPath, "utf8");
       const originalSrtContent = srtContent;
       let shouldWriteSrt = false;
+      let timings = new Map();
+      let timingReason = fullJson ? "no valid VAD clock" : "alternate CLI";
+      if (whisperOutput.clock) {
+        const jsonPath = whisperOutput.basename + ".json";
+        try {
+          const stats = await fs.promises.stat(jsonPath);
+          if (stats.size > 64 * 1024 * 1024) timingReason = "JSON exceeds size limit";
+          else {
+            timings = readWordTimings(JSON.parse(await fs.promises.readFile(jsonPath, "utf8")), whisperOutput.clock);
+            timingReason = timings.size ? "validated JSON" : "no validated token segments";
+          }
+        } catch (error) {
+          timingReason = error.code === "ENOENT" ? "JSON missing" : "JSON unreadable or invalid";
+        }
+      }
+      const timingStats = { matched: 0, fallback: 0 };
 
       // Manual wrapping counts the text users see; Auto keeps the existing layout-then-format order.
       try {
         srtContent = removeDuplicateCaptions(srtContent);
         srtContent = removeHallucinations(srtContent, await findSilentCaptions(audioPath, srtContent));
+        srtContent = applyVocabularyRules(srtContent, rules, timings);
         if (maxWordsPerLine > 0) {
-          srtContent = normalizeSrtTextLines(srtContent, formatter);
+          srtContent = normalizeSrtTextLines(srtContent, formatter, timings);
         }
-        srtContent = layoutCaptions(srtContent, { maxWordsPerLine });
+        srtContent = layoutCaptions(srtContent, {
+          maxWordsPerLine, timings, maxSubtitleEndTime: effectiveMaxSubtitleEndTime, timingStats,
+        });
+        logger.debug(`Word timing: ${timingStats.matched} matched, ${timingStats.fallback} fallback (${timingReason})`);
         if (effectiveMaxSubtitleEndTime && effectiveMaxSubtitleEndTime > 0) {
           srtContent = trimSrtToMaxEndTime(srtContent, effectiveMaxSubtitleEndTime);
         }
@@ -615,6 +647,21 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     });
     logger.error(`Transcription job failed: ${jobId}`, error);
     throw error;
+  } finally {
+    if (workDir) {
+      try {
+        if (recoverySrt) {
+          for (const file of await fs.promises.readdir(workDir)) {
+            const artifact = path.join(workDir, file);
+            if (artifact !== recoverySrt) await fs.promises.unlink(artifact);
+          }
+        } else {
+          await fs.promises.rm(workDir, { recursive: true, force: true });
+        }
+      } catch (error) {
+        logger.warn(`Could not clean Whisper work directory: ${error.message}`);
+      }
+    }
   }
 }
 
