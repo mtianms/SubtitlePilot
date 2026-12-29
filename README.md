@@ -133,6 +133,15 @@ In the GitHub repository, go to **Actions → Bundle ZXP → Run workflow**. Whe
 
 For local testing on Windows, run `build-zxp.bat` from Command Prompt (or double-click it in Explorer). It requires Git and internet access. The builder shows each step, prints the verified package path in `dist\`, and waits for a key before closing. The local package is self-signed; use the workflow above for distribution builds with a signed timestamp and bundled runtime licenses.
 
+### Build a Windows x64 ZXP locally from Linux ARM64
+
+On Ubuntu, install the tools with `sudo apt install curl unzip git python3 docker.io qemu-user-static binfmt-support`. Docker must be running and accessible through your account or `sudo`.
+
+- `./setup.sh` downloads and verifies the pinned Windows x64 CUDA runtime and Silero detector under `dist/`.
+- `./build-zxp.sh` packages the current checkout, including uncommitted plugin changes. It runs Adobe's Windows signer locally in an emulated Wine container, verifies the signature, and writes a self-signed build to `dist/`. It does not need GitHub authentication or run GitHub Actions.
+
+The output targets Premiere Pro on Windows x64, not Linux. The Windows `.bat` scripts are unchanged.
+
 <details>
 <summary>Project layout, runtime, and checks</summary>
 
