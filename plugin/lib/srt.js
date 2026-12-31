@@ -41,9 +41,7 @@ function formatTime(seconds) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
 }
 
-// Auto wraps at about 42 characters per line; both modes keep two lines per caption.
 const AUTO_LINE_CHARS = 42;
-const MAX_LINES = 2;
 const MIN_CAPTION_SECONDS = 5 / 6;
 const MAX_SMART_SECONDS = 6;
 const CHAIN_GAP_SECONDS = 0.25;
@@ -150,68 +148,98 @@ function tokenize(text) {
   return { units: text.split(/\s+/).filter(Boolean), separator: " " };
 }
 
-// Cuts `units` into balanced groups, preferring sentence endings over clause punctuation and
-// avoiding groups longer than `maxLength` whenever another cut allows it.
-function splitBalanced(units, separator, parts, maxLength = Infinity) {
+const CONNECTOR = /^(dan|atau|tapi|karena|yang|untuk|dengan|and|or|but|because|the|to|with)$/i;
+
+function boundarySignals(units, separator, phrases, hints, words) {
+  if (!separator) return;
+  const normalized = units.map((unit) => stripEdgePunctuation(unit).toLowerCase());
+  const protectedCuts = new Set();
+  for (let i = 0; i < units.length; i++) {
+    for (const phrase of phrases.get(normalized[i]) || []) {
+      if (phrase.every((word, offset) => word === normalized[i + offset])) {
+        for (let cut = i + 1; cut < i + phrase.length; cut++) protectedCuts.add(cut);
+      }
+    }
+  }
+  return units.map((unit, i) => {
+    const punctuation = Math.max(hints?.get(i + 1) || 0,
+      SENTENCE_BREAK_AFTER.test(unit) ? 0.6 : CLAUSE_BREAK_AFTER.test(unit) ? 0.3 : 0);
+    const gap = words && i + 1 < words.length && words[i + 1].start - words[i].end;
+    const pause = gap >= 250 && gap < 500;
+    return {
+      strong: punctuation === 0.6 || pause,
+      cost: (protectedCuts.has(i + 1) ? 4 : 0) +
+        (!punctuation && CONNECTOR.test(normalized[i]) ? 0.6 : 0) -
+        Math.max(punctuation, pause ? 0.5 : 0),
+    };
+  });
+}
+
+function splitBalanced(units, separator, parts, capacity, signals, offset = 0, manual = false) {
   if (parts <= 1 || units.length <= 1) return [units];
-  const prefix = [0];
-  for (const unit of units) prefix.push(prefix[prefix.length - 1] + unit.length + separator.length);
-  const total = prefix[prefix.length - 1];
-  const overflow = (length) => Math.max(0, length - separator.length - maxLength) * 1000;
+  const prefix = manual ? null : [0];
+  if (prefix) for (const unit of units) prefix.push(prefix[prefix.length - 1] + unit.length + separator.length);
+  const total = prefix?.[units.length];
+  const scale = manual ? capacity : total / parts;
+  const overflow = (length) => Math.max(0, length - separator.length - capacity) * 1000;
   const groups = [];
   let start = 0;
   for (let part = 1; part < parts; part++) {
-    const target = (total * part) / parts;
-    let best = start;
+    const remaining = parts - part;
+    const first = manual ? Math.max(start + 1, units.length - remaining * capacity) : start + 1;
+    const last = Math.min(units.length - remaining, manual ? start + capacity : units.length);
+    let best = first;
     let bestScore = Infinity;
-    for (let i = start; i < units.length - (parts - part); i++) {
-      const weight = SENTENCE_BREAK_AFTER.test(units[i])
-        ? 0.6
-        : CLAUSE_BREAK_AFTER.test(units[i])
-          ? 0.3
-          : 0;
-      const bonus = (total / parts) * weight;
-      const tail = part === parts - 1 ? overflow(total - prefix[i + 1]) : 0;
-      const score = Math.abs(prefix[i + 1] - target) - bonus + overflow(prefix[i + 1] - prefix[start]) + tail;
-      if (score < bestScore) {
+    for (let cut = first; cut <= last; cut++) {
+      const base = manual ? start + capacity - cut
+        : Math.abs(prefix[cut] - scale * part) + overflow(prefix[cut] - prefix[start]) +
+          (remaining === 1 ? overflow(total - prefix[cut]) : 0);
+      const singleton = signals && (cut - start === 1 || (remaining === 1 && units.length - cut === 1));
+      const cost = signals?.[offset + cut - 1].cost ?? (manual ? 0
+        : SENTENCE_BREAK_AFTER.test(units[cut - 1]) ? -0.6 : CLAUSE_BREAK_AFTER.test(units[cut - 1]) ? -0.3 : 0);
+      const score = base + scale * (cost + (singleton ? 0.5 : 0));
+      if (score < bestScore || (manual && score === bestScore)) {
         bestScore = score;
-        best = i;
+        best = cut;
       }
     }
-    groups.push(units.slice(start, best + 1));
-    start = best + 1;
+    groups.push(units.slice(start, best));
+    start = best;
   }
   groups.push(units.slice(start));
   return groups;
 }
 
-function smartGroups(units, separator, lineLimit, span, smart) {
-  let wanted = Math.ceil(units.join(separator).length / (lineLimit * MAX_LINES));
+function smartGroups(units, separator, lineLimit, span, smart, maxLines, signals, offset = 0) {
+  const capacity = lineLimit * maxLines;
+  let wanted = Math.ceil(units.join(separator).length / capacity);
   if (smart) {
     wanted = Math.max(wanted, Math.ceil(span / MAX_SMART_SECONDS));
-    if (span >= 3 && units.some((unit, index) =>
-      index >= 1 && index < units.length - 2 && SENTENCE_BREAK_AFTER.test(unit))) {
-      wanted = Math.max(wanted, 2);
+    for (let i = 1; span >= 3 && i < units.length - 2; i++) {
+      if (signals?.[offset + i].strong || (!separator && SENTENCE_BREAK_AFTER.test(units[i]))) {
+        wanted = Math.max(wanted, 2);
+        break;
+      }
     }
   }
   const affordable = Math.max(1, Math.floor(span / MIN_CAPTION_SECONDS));
-  return splitBalanced(units, separator, Math.min(wanted, affordable, units.length), lineLimit * MAX_LINES);
+  return splitBalanced(units, separator, Math.min(wanted, affordable, units.length), capacity, signals, offset);
 }
 
-function smartLines(group, separator, lineLimit, length) {
-  const lineCount = Math.min(MAX_LINES, group.length, Math.ceil(length / lineLimit));
-  return splitBalanced(group, separator, lineCount, lineLimit).map((line) => line.join(separator));
+function smartLines(group, separator, lineLimit, length, maxLines, signals, offset) {
+  const lineCount = Math.min(maxLines, group.length, Math.ceil(length / lineLimit));
+  return splitBalanced(group, separator, lineCount, lineLimit, signals, offset).map((line) => line.join(separator));
 }
 
-function manualLines(group, separator, maxWordsPerLine) {
-  const lines = [];
-  for (let i = 0; i < group.length; i += maxWordsPerLine) {
-    lines.push(group.slice(i, i + maxWordsPerLine).join(separator));
-  }
-  return lines;
+function manualGroups(units, separator, capacity, signals, offset = 0) {
+  return splitBalanced(units, separator, Math.ceil(units.length / capacity), capacity, signals, offset, true);
 }
 
-function timedCaptions(words, maxWordsPerLine, endMs) {
+function manualLines(group, separator, maxWordsPerLine, signals, offset) {
+  return manualGroups(group, separator, maxWordsPerLine, signals, offset).map((line) => line.join(separator));
+}
+
+function timedCaptions(words, maxWordsPerLine, maxLines, endMs, signals) {
   for (let i = 0; i < words.length; i++) {
     const { start, end } = words[i];
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
@@ -224,14 +252,13 @@ function timedCaptions(words, maxWordsPerLine, endMs) {
     if (i < words.length && words[i].start - words[i - 1].end < 500) continue;
     const units = words.slice(first, i).map((word) => word.text);
     if (maxWordsPerLine > 0) {
-      for (let at = 0; at < units.length; at += 2 * maxWordsPerLine) {
-        const group = units.slice(at, at + 2 * maxWordsPerLine);
-        emit(group, manualLines(group, " ", maxWordsPerLine));
+      for (const group of manualGroups(units, " ", maxLines * maxWordsPerLine, signals, first)) {
+        emit(group, manualLines(group, " ", maxWordsPerLine, signals, first));
       }
     } else {
       const span = (Math.min(endMs, words[i - 1].end) - words[first].start) / 1000;
-      for (const group of smartGroups(units, " ", AUTO_LINE_CHARS, span, true)) {
-        emit(group, smartLines(group, " ", AUTO_LINE_CHARS, group.join(" ").length));
+      for (const group of smartGroups(units, " ", AUTO_LINE_CHARS, span, true, maxLines, signals, first)) {
+        emit(group, smartLines(group, " ", AUTO_LINE_CHARS, group.join(" ").length, maxLines, signals, first));
       }
     }
   }
@@ -251,11 +278,13 @@ function timedCaptions(words, maxWordsPerLine, endMs) {
  * @param {object} [options] - { maxWordsPerLine, timings, maxSubtitleEndTime, timingStats }
  * @returns {string} SRT content
  */
-function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleEndTime, timingStats } = {}) {
+function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules = [], breakHints, timings, maxSubtitleEndTime, timingStats } = {}) {
   const parsed = parseSrtBlocks(srtContent)
     .filter((block) => block.endTime > block.startTime)
     .map((block) => {
-      const words = timings?.get(blockTimingKey(block));
+      const key = blockTimingKey(block);
+      const words = timings?.get(key);
+      block.breakHints = breakHints?.get(key);
       if (matchingWords(words, block.text) && tokenize(block.text).separator) block.words = words;
       block.sourceCount = 1;
       return block;
@@ -269,6 +298,7 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
       previous.text = `${previous.text} ${block.text}`;
       previous.forceAutomatic = true;
       previous.words = null;
+      previous.breakHints = undefined;
       previous.sourceCount += block.sourceCount;
     } else {
       blocks.push({ ...block });
@@ -277,6 +307,13 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
   if (blocks.length === 0) return srtContent;
 
   const smart = maxWordsPerLine === 0;
+  const phrases = new Map();
+  for (const { to } of rules) {
+    const phrase = stripEdgePunctuation(to).toLowerCase().split(" ");
+    if (phrase.length < 2) continue;
+    if (!phrases.has(phrase[0])) phrases.set(phrase[0], []);
+    phrases.get(phrase[0]).push(phrase);
+  }
   if (smart) {
     let count = 0;
     for (const block of blocks) {
@@ -296,8 +333,8 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
           const { units } = tokenize(`${previous.text} ${block.text}`);
           const text = units.join(" ");
           if (text.length <= AUTO_LINE_CHARS ||
-              (text.length <= AUTO_LINE_CHARS * MAX_LINES + 1 &&
-                splitBalanced(units, " ", MAX_LINES, AUTO_LINE_CHARS)
+              (maxLines > 1 && text.length <= AUTO_LINE_CHARS * maxLines + maxLines - 1 &&
+                splitBalanced(units, " ", maxLines, AUTO_LINE_CHARS)
                   .every((line) => line.join(" ").length <= AUTO_LINE_CHARS))) {
             previous.text = text;
             previous.endTime = Math.max(previous.endTime, block.endTime);
@@ -322,14 +359,6 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
     const { separator } = tokenized;
     let automatic = maxWordsPerLine <= 0 || block.forceAutomatic;
     const nextBlock = blocks[blockIndex + 1];
-
-    if (
-      !automatic &&
-      ((nextBlock && nextBlock.startTime === block.startTime) ||
-        (blockIndex > 0 && blocks[blockIndex - 1].startTime === block.startTime))
-    ) {
-      automatic = true;
-    }
 
     if (!automatic && !separator) {
       if (!segmenterChecked) {
@@ -363,15 +392,18 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
 
     const cueCount = automatic
       ? 0
-      : Math.ceil(units.length / (2 * maxWordsPerLine));
+      : Math.ceil(units.length / (maxLines * maxWordsPerLine));
     const effectiveEnd = nextBlock &&
       nextBlock.startTime > block.startTime &&
       nextBlock.startTime < block.endTime
       ? nextBlock.startTime
       : block.endTime;
-    if (block.words && !block.forceAutomatic) {
+    const span = effectiveEnd - block.startTime;
+    if (!automatic && (Math.min(effectiveEnd, maxSubtitleEndTime ?? Infinity) - block.startTime) / cueCount < 0.002) automatic = true;
+    let signals = boundarySignals(units, separator, phrases, block.breakHints, block.words);
+    if (block.words && (!automatic || smart)) {
       const endMs = Math.round(Math.min(effectiveEnd, maxSubtitleEndTime ?? Infinity) * 1000);
-      const aligned = timedCaptions(block.words, maxWordsPerLine, endMs);
+      const aligned = timedCaptions(block.words, maxWordsPerLine, maxLines, endMs, signals);
       if (aligned) {
         if (timingStats) timingStats.matched += block.sourceCount;
         for (const caption of aligned) captions.push(caption);
@@ -379,17 +411,17 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
       }
     }
     if (timingStats) timingStats.fallback += block.sourceCount;
-    const span = effectiveEnd - block.startTime;
-    if (!automatic && span / cueCount < 0.002) automatic = true;
+    if (block.words) signals = boundarySignals(units, separator, phrases, block.breakHints);
 
     if (automatic) {
       const lineLimit = separator
         ? AUTO_LINE_CHARS
         : Math.max(8, Math.round(AUTO_LINE_CHARS * UNSPACED_LINE_FACTOR));
-      const groups = smartGroups(units, separator, lineLimit, span, smart);
+      const groups = smartGroups(units, separator, lineLimit, span, smart, maxLines, signals);
       const lengths = groups.map((group) => group.join(separator).length);
       const lengthSum = lengths.reduce((sum, length) => sum + length, 0) || 1;
       let start = block.startTime;
+      let offset = 0;
       groups.forEach((group, index) => {
         const remaining = groups.length - index - 1;
         let end = remaining ? start + span * (lengths[index] / lengthSum) : effectiveEnd;
@@ -402,46 +434,47 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, timings, maxSubtitleE
           }
           end = Math.max(earliest, Math.min(latest, end));
         }
-        const lines = smartLines(group, separator, lineLimit, lengths[index]);
+        const lines = smartLines(group, separator, lineLimit, lengths[index], maxLines, signals, offset);
+        offset += group.length;
         captions.push({ start, end, lines });
         start = end;
       });
       continue;
     }
 
+    const groups = manualGroups(units, separator, maxLines * maxWordsPerLine, signals);
+    let offset = 0;
     for (let cueIndex = 0; cueIndex < cueCount; cueIndex++) {
-      const group = units.slice(
-        cueIndex * 2 * maxWordsPerLine,
-        (cueIndex + 1) * 2 * maxWordsPerLine,
-      );
+      const group = groups[cueIndex];
       const start = block.startTime + cueIndex * span / cueCount;
       const end = cueIndex === cueCount - 1
         ? effectiveEnd
         : block.startTime + (cueIndex + 1) * span / cueCount;
-      const lines = manualLines(group, separator, maxWordsPerLine);
+      const lines = manualLines(group, separator, maxWordsPerLine, signals, offset);
+      offset += group.length;
       captions.push({ start, end, lines });
     }
   }
 
+  const rangeEndMs = Math.round((maxSubtitleEndTime ?? Infinity) * 1000);
   for (let i = 0; i < captions.length; i++) {
     const caption = captions[i];
     const next = captions[i + 1];
-    if (caption.speechEndMs !== undefined) {
-      const nextMs = next ? Math.round(next.start * 1000) : Infinity;
-      const limit = Math.min(nextMs, Math.round((maxSubtitleEndTime ?? Infinity) * 1000), caption.speechEndMs + 200);
-      let end = Math.min(limit, Math.max(caption.speechEndMs, Math.round((caption.start + MIN_CAPTION_SECONDS) * 1000)));
-      if (nextMs - end < CHAIN_GAP_SECONDS * 1000 && nextMs <= limit) end = nextMs;
-      caption.end = end / 1000;
-      continue;
+    const startMs = Math.round(caption.start * 1000);
+    const nextMs = next ? Math.round(next.start * 1000) : Infinity;
+    const originalEndMs = caption.speechEndMs ?? Math.round(caption.end * 1000);
+    const characters = Array.from(caption.lines.join(" ").trim()).length;
+    const targetMs = startMs + Math.round(Math.max(MIN_CAPTION_SECONDS, Math.min(6, characters / 17)) * 1000);
+    const rangeLimit = Math.min(nextMs, rangeEndMs);
+    const extensionLimit = caption.speechEndMs !== undefined ? originalEndMs + 200
+      : Math.max(originalEndMs + 200, startMs + Math.round(MIN_CAPTION_SECONDS * 1000));
+    let endMs = Math.min(rangeLimit, extensionLimit, Math.max(originalEndMs, targetMs));
+    if (nextMs > endMs && nextMs - endMs < CHAIN_GAP_SECONDS * 1000 &&
+        nextMs <= (caption.speechEndMs !== undefined ? Math.min(rangeLimit, extensionLimit) : rangeLimit)) {
+      endMs = nextMs;
     }
-    if (next && caption.end > next.start) caption.end = next.start;
-    if (caption.end - caption.start < MIN_CAPTION_SECONDS) {
-      const limit = next ? Math.max(next.start, caption.end) : Infinity;
-      caption.end = Math.min(caption.start + MIN_CAPTION_SECONDS, limit);
-    }
-    if (next && next.start > caption.end && next.start - caption.end < CHAIN_GAP_SECONDS) {
-      caption.end = next.start;
-    }
+    caption.start = startMs / 1000;
+    caption.end = endMs / 1000;
   }
 
   return captions
@@ -578,7 +611,7 @@ function applyVocabularyRules(srtContent, rules, timings) {
  * @param {string} srtContent - Original SRT content
  * @returns {string} Cleaned SRT content
  */
-function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions(), timings) {
+function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions(), timings, breakHints) {
   const content = srtContent.replace(/\r\n/g, "\n");
   const blocks = content.trim().split(/\n\s*\n/);
 
@@ -599,29 +632,36 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
       if (cleaned) text.push(cleaned);
     }
 
-    if (changes) {
+    if (changes || breakHints) {
       const item = parseSrtBlocks(block)[0];
       if (item) {
         const cleaned = text.join(" ");
-        const words = changes.words(item);
+        const words = changes?.words(item);
         let adjusted = words;
-        if (cleaned !== item.text && matchingWords(words, item.text)) {
+        const remap = cleaned !== item.text && matchingWords(words, item.text);
+        if (remap || breakHints) {
           const units = cleaned ? cleaned.split(" ") : [];
+          const hints = new Map();
           let cursor = 0;
-          adjusted = [];
-          for (const word of words) {
-            const parts = formatter.removePunctuation ? stripEdgePunctuation(word.text).split(" ").filter(Boolean) : [word.text];
-            const replacements = units.slice(cursor, cursor + parts.length);
-            if (replacements.length !== parts.length) {
-              adjusted = null;
-              break;
+          if (remap) adjusted = [];
+          (remap ? words : item.text.split(" ").filter(Boolean)).forEach((word) => {
+            const original = remap ? word.text : word;
+            const count = formatter.removePunctuation
+              ? stripEdgePunctuation(original).split(" ").filter(Boolean).length : 1;
+            if (remap && count) {
+              adjusted.push(...splitWordRange(units.slice(cursor, cursor + count), word.start, word.end));
             }
-            cursor += parts.length;
-            adjusted.push(...splitWordRange(replacements, word.start, word.end));
-          }
+            cursor += count;
+            if (!breakHints) return;
+            const at = count === 1 && /^\p{P}+$/u.test(original) ? cursor - 1 : cursor;
+            const weight = SENTENCE_BREAK_AFTER.test(original) ? 0.6
+              : CLAUSE_BREAK_AFTER.test(original) ? 0.3 : 0;
+            if (at > 0 && weight) hints.set(at, Math.max(weight, hints.get(at) || 0));
+          });
           if (cursor !== units.length) adjusted = null;
+          else if (hints.size) breakHints.set(blockTimingKey(item, cleaned), hints);
         }
-        changes.record(item, cleaned, adjusted);
+        changes?.record(item, cleaned, adjusted);
       }
     }
 
@@ -633,6 +673,20 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
   return kept.length === items.length
     ? kept.map((item) => item.block).join("\n\n")
     : renumberSrtBlocks(kept);
+}
+
+function formatCaptions(srtContent, {
+  maxWordsPerLine = 0, maxLines = 2, formatterOptions = {}, rules = [],
+  timings, maxSubtitleEndTime, timingStats,
+} = {}) {
+  const formatter = normalizeFormatterOptions(formatterOptions);
+  const breakHints = maxWordsPerLine > 0 ? new Map() : undefined;
+  if (breakHints) srtContent = normalizeSrtTextLines(srtContent, formatter, timings, breakHints);
+  srtContent = layoutCaptions(srtContent, {
+    maxWordsPerLine, maxLines, rules, breakHints, timings, maxSubtitleEndTime, timingStats,
+  });
+  if (maxSubtitleEndTime > 0) srtContent = trimSrtToMaxEndTime(srtContent, maxSubtitleEndTime);
+  return breakHints ? srtContent : normalizeSrtTextLines(srtContent, formatter);
 }
 
 function parseSrtBlocks(srtContent) {
@@ -778,6 +832,7 @@ module.exports = {
   parseTime,
   formatTime,
   layoutCaptions,
+  formatCaptions,
   captionWindows,
   removeHallucinations,
   applyVocabularyRules,

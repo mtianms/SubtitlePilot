@@ -10,6 +10,7 @@ const path = require("path");
 const paths = require("./paths");
 const gpuDetect = require("./gpu-detect");
 const transcribeLib = require("./transcribe");
+const { formatCaptions } = require("./srt");
 const downloader = require("./downloader");
 const {
   withModelStorageLock,
@@ -852,6 +853,13 @@ const DirectAPI = {
   },
 
   normalizeFormatterOptions,
+
+  previewCaptions({ maxWordsPerLine, maxLines, formatterOptions } = {}) {
+    const sample = "1\n00:00:00,000 --> 00:00:05,000\nHari ini kita belajar mengedit video. besok kita latihan lagi!";
+    return formatCaptions(sample, { maxWordsPerLine, maxLines, formatterOptions })
+      .split("\n\n").map((cue) => cue.split("\n").slice(2).join("\n")).filter(Boolean);
+  },
+
   parseVocabulary,
 };
 

@@ -19,12 +19,14 @@ function deferred() {
 function element() {
   const classes = new Set();
   const listeners = new Map();
+  let text = "";
   return {
     disabled: false,
     dataset: {},
     style: {},
     children: [],
-    textContent: "",
+    get textContent() { return text + this.children.map((child) => child.textContent).join(""); },
+    set textContent(value) { text = value; this.children.length = 0; },
     attributes: {},
     classList: {
       add: (...names) => names.forEach((name) => classes.add(name)),
@@ -142,6 +144,90 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   };
 }
 
+test("editable presets and local previews survive settings reloads and preview failures", () => {
+  const { previewCaptions } = require("../plugin/lib/api");
+  let settings = { maxWordsPerLine: 3 };
+  let failPreview = false;
+  const saved = [];
+  const createPanel = () => {
+    const panel = loadPanel({
+      getSettings: () => settings,
+      saveSettings: (patch) => {
+        saved.push(JSON.parse(JSON.stringify(patch)));
+        settings = { ...settings, ...patch };
+        return { success: true };
+      },
+      previewCaptions(options) {
+        if (failPreview) throw new Error("Preview failed");
+        return previewCaptions(options);
+      },
+    });
+    panel.initEventListeners();
+    panel.loadSettings();
+    return panel;
+  };
+  let panel = createPanel();
+  const node = (id) => panel.document.getElementById(id);
+  const select = (id) => {
+    const radio = node(id);
+    radio.checked = true;
+    radio.dispatchEvent({ type: "change" });
+  };
+  assert.equal(node("max-lines-2").checked, true);
+  assert.equal(node("content-type-custom").textContent, "· Custom");
+  assert.equal(saved.length, 0);
+
+  select("content-type-shorts");
+  assert.equal(node("format-summary").textContent, "Shorts · 3 words/line · 1 line");
+  assert.deepEqual(saved, [{
+    maxWordsPerLine: 3, maxLines: 1,
+    formatterOptions: { removePunctuation: true, trimWhitespace: true, capitalizeSentences: false, removeCapitalization: false },
+  }]);
+  assert.equal(node("format-preview").children.length, 4);
+  assert.ok(node("format-preview").children.every(({ textContent }) => !/[\n.!]/.test(textContent)));
+  panel.elements.formatterRemovePunctuationToggle.checked = false;
+  panel.elements.formatterRemovePunctuationToggle.dispatchEvent({ type: "change" });
+  assert.deepEqual(Object.keys(saved[1]), ["formatterOptions"]);
+  assert.equal(node("content-type-shorts").checked, false);
+  assert.equal(node("content-type-custom").textContent, "· Custom");
+  assert.equal(node("format-summary").textContent, "Custom · 3 words/line · 1 line");
+  assert.match(node("format-preview").textContent, /video\./);
+  panel = createPanel();
+  assert.equal(node("max-lines-1").checked, true);
+  assert.equal(node("content-type-custom").textContent, "· Custom");
+  assert.equal(node("format-summary").textContent, "Custom · 3 words/line · 1 line");
+  assert.equal(saved.length, 2);
+
+  for (const [preset, words, capitalize, summary] of [
+    ["auto", 0, false, "Auto · 2 lines"],
+    ["youtube", 7, true, "YouTube · 7 words/line · 2 lines"],
+    ["podcast", 8, true, "Podcast · 8 words/line · 2 lines"],
+  ]) {
+    select(`content-type-${preset}`);
+    assert.equal(settings.maxWordsPerLine, words);
+    assert.equal(settings.maxLines, 2);
+    assert.equal(settings.formatterOptions.capitalizeSentences, capitalize);
+    assert.equal(settings.formatterOptions.removePunctuation, !capitalize);
+    assert.equal(node("content-type-custom").textContent, "");
+    assert.equal(node("format-summary").textContent, summary);
+  }
+  const slider = panel.elements.maxWordsPerLineSlider;
+  const before = node("format-preview").textContent;
+  slider.value = "1";
+  slider.dispatchEvent({ type: "input" });
+  assert.equal(node("format-summary").textContent, "Custom · 1 word/line · 2 lines");
+  assert.notEqual(node("format-preview").textContent, before);
+  assert.equal(saved.length, 5);
+  failPreview = true;
+  select("max-lines-1");
+  assert.equal(node("format-preview").textContent, "Preview unavailable");
+  assert.deepEqual(saved[5], { maxLines: 1 });
+  assert.equal(node("max-lines-1").disabled, false);
+  const withoutPreview = loadPanel({ getSettings: () => ({}) });
+  withoutPreview.loadSettings();
+  assert.equal(withoutPreview.elements.formatPreview.textContent, "Preview unavailable");
+});
+
 test("Words/line loads the saved value and immediately persists Auto", () => {
   let settings = {
     maxWordsPerLine: 3, vocabulary: "SubtitlePilot",
@@ -160,14 +246,16 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
   assert.equal(String(slider.value), "3");
   assert.equal(readout.textContent, "3");
   assert.equal(slider.attributes["aria-valuetext"], "3 words per line");
-  assert.equal(panel.elements.formatSummary.textContent, "Max 3 words/line · Keep punctuation · Capitalize");
+  assert.equal(panel.elements.formatSummary.textContent, "Custom · 3 words/line · 2 lines");
+  assert.equal(saved.length, 0);
   assert.equal(panel.elements.vocabularySummary.textContent, "Auto Replace: 1");
 
   slider.value = "0";
   slider.dispatchEvent({ type: "input" });
   assert.equal(readout.textContent, "Auto");
   assert.equal(slider.attributes["aria-valuetext"], "Auto");
-  assert.equal(panel.elements.formatSummary.textContent, "Smart Auto · Keep punctuation · Capitalize");
+  assert.equal(panel.elements.formatSummary.textContent, "Custom · Auto words/line · 2 lines");
+  assert.equal(saved.length, 0);
   slider.dispatchEvent({ type: "change" });
   assert.equal(saved.length, 1);
   assert.equal(saved[0].maxWordsPerLine, 0);
@@ -176,7 +264,7 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
   panel.elements.formatterCapitalizeToggle.checked = false;
   panel.elements.formatterRemoveCapitalizationToggle.checked = true;
   panel.elements.formatterRemoveCapitalizationToggle.dispatchEvent({ type: "change" });
-  assert.equal(panel.elements.formatSummary.textContent, "Smart Auto · Keep punctuation · Lowercase");
+  assert.equal(panel.elements.formatSummary.textContent, "Custom · Auto words/line · 2 lines");
 
   panel.elements.vocabularyInput.value = " ";
   panel.elements.vocabularyInput.dispatchEvent({ type: "input" });

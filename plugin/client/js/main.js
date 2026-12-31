@@ -214,8 +214,7 @@
     panelNotice: document.getElementById("panel-notice"),
     panelNoticeText: document.getElementById("panel-notice-text"),
     panelNoticeAction: document.getElementById("panel-notice-action"),
-    appHeader: document.getElementById("app-header"),
-    transcribeFooter: document.getElementById("transcribe-footer"),
+    transcribeView: document.getElementById("transcribe-tab"),
     sequenceName: document.getElementById("sequence-name"),
     sequenceInfo: document.getElementById("sequence-info"),
     panelNoticeClose: document.getElementById("panel-notice-close"),
@@ -228,6 +227,7 @@
     vocabularyError: document.getElementById("vocabulary-error"),
     vocabularyInput: document.getElementById("vocabulary-input"),
     formatSummary: document.getElementById("format-summary"),
+    formatPreview: document.getElementById("format-preview"),
     vocabularySummary: document.getElementById("vocabulary-summary"),
     clearLogBtn: document.getElementById("clear-log-btn"),
     copyLogBtn: document.getElementById("copy-log-btn"),
@@ -435,6 +435,16 @@
     }
   }
 
+  const CONTENT_PRESETS = {
+    auto: [0, 2, true, false, "Auto"],
+    shorts: [3, 1, true, false, "Shorts"],
+    youtube: [7, 2, false, true, "YouTube"],
+    podcast: [8, 2, false, true, "Podcast"],
+  };
+  const contentPresets = Object.entries(CONTENT_PRESETS).map(([name, options]) =>
+    [document.getElementById(`content-type-${name}`), options]);
+  const maxLineControls = [document.getElementById("max-lines-1"), document.getElementById("max-lines-2")];
+
   function sanitizeFormatterOptions(options = {}) {
     return DirectAPI ? DirectAPI.normalizeFormatterOptions(options) : options;
   }
@@ -468,7 +478,19 @@
       elements.formatterCaseOriginal.checked =
         !safeOptions.capitalizeSentences && !safeOptions.removeCapitalization;
     }
-    renderFormatSummary();
+  }
+
+  function getLayoutOptionsFromUI() {
+    return {
+      maxWordsPerLine: Number(elements.maxWordsPerLineSlider.value),
+      maxLines: maxLineControls[0].checked ? 1 : 2,
+      formatterOptions: getFormatterOptionsFromUI(),
+    };
+  }
+
+  function setMaxLinesUI(value) {
+    maxLineControls[0].checked = value === 1;
+    maxLineControls[1].checked = value !== 1;
   }
 
   function setMaxWordsPerLineUI(value) {
@@ -479,17 +501,46 @@
       "aria-valuetext",
       words === 0 ? "Auto" : `${words} ${words === 1 ? "word" : "words"} per line`,
     );
-    renderFormatSummary();
   }
 
   function renderFormatSummary() {
-    const words = Number(elements.maxWordsPerLineSlider.value);
-    const { removePunctuation, capitalizeSentences, removeCapitalization } = state.formatterOptions;
-    elements.formatSummary.textContent = [
-      words ? `Max ${words} words/line` : "Smart Auto",
-      removePunctuation ? "Remove punctuation" : "Keep punctuation",
-      capitalizeSentences ? "Capitalize" : removeCapitalization ? "Lowercase" : "Original case",
-    ].join(" · ");
+    const options = getLayoutOptionsFromUI();
+    const { maxWordsPerLine: words, maxLines, formatterOptions } = options;
+    const { removePunctuation, capitalizeSentences, removeCapitalization } = formatterOptions;
+    let preset = "Custom";
+    for (const [control, [presetWords, presetLines, punctuation, capitalize, label]] of contentPresets) {
+      control.checked = words === presetWords && maxLines === presetLines &&
+        removePunctuation === punctuation && capitalizeSentences === capitalize && !removeCapitalization;
+      if (control.checked) preset = label;
+    }
+    document.getElementById("content-type-custom").textContent = preset === "Custom" ? "· Custom" : "";
+    const summary = [preset];
+    if (words || preset === "Custom") {
+      summary.push(`${words || "Auto"} ${words === 1 ? "word" : "words"}/line`);
+    }
+    summary.push(`${maxLines} ${maxLines === 1 ? "line" : "lines"}`);
+    elements.formatSummary.textContent = summary.join(" · ");
+    renderFormatPreview(options);
+  }
+
+  function renderFormatPreview(options) {
+    let captions;
+    try {
+      captions = DirectAPI?.previewCaptions?.(options);
+    } catch (error) {
+      logVerbose("Format preview failed: " + error.message);
+    }
+    const preview = elements.formatPreview;
+    if (!Array.isArray(captions) || !captions.length) {
+      preview.textContent = "Preview unavailable";
+      return;
+    }
+    preview.textContent = "";
+    for (const caption of captions) {
+      const cue = document.createElement("div");
+      cue.textContent = caption;
+      preview.appendChild(cue);
+    }
   }
 
   function renderVocabularySummary() {
@@ -1352,6 +1403,8 @@
       elements.formatterCapitalizeToggle,
       elements.formatterRemoveCapitalizationToggle,
       elements.maxWordsPerLineSlider,
+      ...maxLineControls,
+      ...contentPresets.map(([control]) => control),
       elements.vocabularyInput,
       elements.useInOutToggle,
       elements.saveSrtToggle,
@@ -2276,9 +2329,8 @@
           // 'auto' means let the system decide (prefer GPU if available)
           // 'gpu' means force GPU, 'cpu' means force CPU
           useGpu: getEffectiveDevice() !== "cpu",
-          maxWordsPerLine: Number(elements.maxWordsPerLineSlider.value),
+          ...getLayoutOptionsFromUI(),
           prompt,
-          formatterOptions: getFormatterOptionsFromUI(),
           maxSubtitleEndTime: Number.isFinite(
             Number(exportMeta.maxSubtitleEndTime),
           ) && Number(exportMeta.maxSubtitleEndTime) > 0
@@ -3381,6 +3433,25 @@
       });
     });
 
+    for (const [control, [words, lines, removePunctuation, capitalizeSentences]] of contentPresets) {
+      control.addEventListener("change", () => {
+        if (!control.checked) return;
+        setMaxWordsPerLineUI(words);
+        setMaxLinesUI(lines);
+        applyFormatterOptionsToUI({ removePunctuation, capitalizeSentences, removeCapitalization: false });
+        renderFormatSummary();
+        saveSettingsPatch(getLayoutOptionsFromUI());
+      });
+    }
+    maxLineControls.forEach((control, index) => {
+      control.addEventListener("change", () => {
+        if (!control.checked) return;
+        setMaxLinesUI(index + 1);
+        renderFormatSummary();
+        saveSetting("maxLines", index + 1);
+      });
+    });
+
     // Initialize all custom dropdowns (Model, Language, Device)
     initAllDropdowns();
 
@@ -3388,6 +3459,7 @@
     if (elements.maxWordsPerLineSlider) {
       elements.maxWordsPerLineSlider.addEventListener("input", (e) => {
         setMaxWordsPerLineUI(Number(e.target.value));
+        renderFormatSummary();
       });
       elements.maxWordsPerLineSlider.addEventListener("change", (e) => {
         saveSetting("maxWordsPerLine", Number(e.target.value));
@@ -3421,19 +3493,14 @@
     document.documentElement.addEventListener("mouseenter", refreshSequenceInfo);
     setTimeout(pollSequenceInfo, 1000);
 
-    // Keep keyboard focus clear of the sticky header and footer at small panel sizes.
-    document.addEventListener("focusin", (event) => {
-      const target = event.target;
-      if (
-        !elements.appShell.contains(target) ||
-        elements.appHeader.contains(target) ||
-        elements.transcribeFooter.contains(target)
-      ) return;
-      const rect = (target.closest("label") || target).getBoundingClientRect();
-      const below = rect.bottom + 8 - elements.transcribeFooter.getBoundingClientRect().top;
-      const above = elements.appHeader.getBoundingClientRect().bottom + 8 - rect.top;
-      if (below > 0) window.scrollBy(0, below);
-      else if (above > 0) window.scrollBy(0, -above);
+    elements.transcribeView.addEventListener("focusin", (event) => {
+      const view = elements.transcribeView;
+      const bounds = view.getBoundingClientRect();
+      const rect = (event.target.closest("label") || event.target).getBoundingClientRect();
+      const below = rect.bottom + 8 - bounds.bottom;
+      const above = bounds.top + 8 - rect.top;
+      if (below > 0) view.scrollTop += below;
+      else if (above > 0) view.scrollTop -= above;
     });
     window.addEventListener("beforeunload", () => {
       try {
@@ -3583,6 +3650,8 @@
       }
       applyFormatterOptionsToUI(settings.formatterOptions || state.formatterOptions);
       setMaxWordsPerLineUI(settings.maxWordsPerLine);
+      setMaxLinesUI(settings.maxLines);
+      renderFormatSummary();
       if (typeof settings.vocabulary === "string" && elements.vocabularyInput) {
         elements.vocabularyInput.value = settings.vocabulary;
         renderVocabularySummary();
@@ -3595,11 +3664,12 @@
   }
 
   function saveSetting(key, value) {
+    saveSettingsPatch({ [key]: value });
+  }
+
+  function saveSettingsPatch(payload) {
     try {
       if (!DirectAPI) return;
-
-      const payload = {};
-      payload[key] = value;
       const result = DirectAPI.saveSettings(payload);
       if (!result || !result.success) {
         log("Settings were not saved. Check write access and settings.json.lock in the data folder before retrying.", "error");

@@ -227,6 +227,9 @@ function validateTranscribeOptions(options) {
   ) {
     errors.push("maxWordsPerLine must be an integer between 0 and 12");
   }
+  if (options.maxLines !== undefined && options.maxLines !== 1 && options.maxLines !== 2) {
+    errors.push("maxLines must be 1 or 2");
+  }
 
   if (
     options.prompt !== undefined &&
@@ -288,6 +291,7 @@ function validateSettings(settings) {
     saveSrt: { type: "boolean" },
     useInOutRange: { type: "boolean" },
     maxWordsPerLine: { type: "number", integer: true, min: 0, max: 12 },
+    maxLines: { type: "number", integer: true, min: 1, max: 2 },
     vocabulary: { type: "string", maxLength: MAX_PROMPT_LENGTH },
     formatterOptions: { type: "object" },
     modelsDir: { type: "string", absolutePath: true }, // "" = default folder

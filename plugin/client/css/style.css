@@ -84,14 +84,12 @@ body {
   color: var(--text-primary);
   font-family: var(--font-family);
   margin: 0;
-  padding: var(--spacing-md);
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
   font-size: 13px;
   line-height: 1.45;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -206,7 +204,7 @@ p {
   margin: 0 0 var(--spacing-sm) 0;
 }
 
-/* App shell: sticky header, scrolling form, sticky footer */
+/* App shell: fixed rows around the scrolling form */
 .app-shell {
   display: flex;
   flex: 1 1 auto;
@@ -215,23 +213,12 @@ p {
 }
 
 .header-wrapper {
-  position: sticky;
-  top: 0;
+  flex: none;
   z-index: 100;
   background-color: var(--bg-solid, #1e1e1e);
-  margin: calc(-1 * var(--spacing-md)) calc(-1 * var(--spacing-md)) 0;
   padding: var(--spacing-sm) var(--spacing-md);
   border-bottom: 1px solid var(--border-color);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-/* Main container */
-.container {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  margin-top: var(--spacing-md);
 }
 
 /* Header */
@@ -505,10 +492,10 @@ input:focus-visible,
 }
 
 .main-view {
-  display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+  padding: var(--spacing-md);
 }
 
 /* Forms */
@@ -649,10 +636,34 @@ summary:focus-visible {
 .vocabulary-section .disclosure-note { margin-left: 6px; }
 
 .formatter-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-sm);
   position: relative;
   padding: var(--spacing-md);
   border-top: 1px solid var(--border-color);
   overflow: hidden;
+}
+
+.format-preview-panel {
+  color: var(--text-secondary);
+}
+
+#format-preview {
+  margin-top: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  background: var(--bg-color);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#format-preview > div + div {
+  margin-top: var(--spacing-xs);
+  padding-top: var(--spacing-xs);
+  border-top: 1px solid var(--border-color);
 }
 
 .mini-label {
@@ -667,6 +678,8 @@ summary:focus-visible {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--spacing-sm);
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--border-color);
 }
 
 .formatter-slider-row .slider-value {
@@ -674,22 +687,31 @@ summary:focus-visible {
   padding: 4px 7px;
 }
 
-.formatter-mini-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--spacing-sm);
-  margin-top: var(--spacing-sm);
-}
-
 .formatter-case {
   display: grid;
   gap: var(--spacing-xs);
+}
+
+.content-preset-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+}
+
+@media (max-width: 319px) {
+  .content-preset-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .formatter-case-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--spacing-xs);
+}
+
+.max-lines-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .mini-check {
@@ -727,6 +749,11 @@ summary:focus-visible {
     color var(--transition-fast);
 }
 
+.formatter-case-options span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .mini-check input:checked + span {
   color: var(--accent-bright);
   background: var(--accent-light);
@@ -753,12 +780,10 @@ label {
 
 /* Transcribe Button Area */
 .transcribe-button-container {
-  position: sticky;
-  bottom: 0;
-  z-index: 90;
+  position: relative;
+  flex: none;
   display: flex;
   flex-direction: column;
-  margin: auto calc(-1 * var(--spacing-md)) calc(-1 * var(--spacing-md));
   padding: var(--spacing-md);
   background: var(--bg-solid, #1e1e1e);
   border-top: 1px solid var(--border-color);
@@ -807,6 +832,8 @@ label {
   border-left: 3px solid var(--accent-color);
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
+  max-height: 25vh;
+  overflow-y: auto;
 }
 
 .panel-notice.is-empty {

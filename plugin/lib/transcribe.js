@@ -25,17 +25,14 @@ const {
   estimateProcessingTime,
   TRANSCRIBE_CONFIG,
   writeFileAtomic,
-  normalizeFormatterOptions,
   parseVocabulary,
   MODEL_INFO,
 } = require("./utils");
 const {
-  layoutCaptions,
+  formatCaptions,
   captionWindows,
   removeHallucinations,
   applyVocabularyRules,
-  normalizeSrtTextLines,
-  trimSrtToMaxEndTime,
   removeDuplicateCaptions,
   countSrtCaptions,
   countSrtFile,
@@ -199,12 +196,12 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
     language = "auto",
     useGpu = true,
     maxWordsPerLine = 0,
+    maxLines = 2,
     formatterOptions = {},
     maxSubtitleEndTime = null,
   } = options;
   const { prompt, rules, error } = parseVocabulary(options.prompt);
   if (error) throw new Error(error);
-  const formatter = normalizeFormatterOptions(formatterOptions);
 
   const status = onStatus || ((msg) => logger.info(msg));
   const progress = onProgress || (() => {});
@@ -586,19 +583,11 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
         srtContent = removeDuplicateCaptions(srtContent);
         srtContent = removeHallucinations(srtContent, await findSilentCaptions(audioPath, srtContent));
         srtContent = applyVocabularyRules(srtContent, rules, timings);
-        if (maxWordsPerLine > 0) {
-          srtContent = normalizeSrtTextLines(srtContent, formatter, timings);
-        }
-        srtContent = layoutCaptions(srtContent, {
-          maxWordsPerLine, timings, maxSubtitleEndTime: effectiveMaxSubtitleEndTime, timingStats,
+        srtContent = formatCaptions(srtContent, {
+          maxWordsPerLine, maxLines, formatterOptions, rules, timings,
+          maxSubtitleEndTime: effectiveMaxSubtitleEndTime, timingStats,
         });
         logger.debug(`Word timing: ${timingStats.matched} matched, ${timingStats.fallback} fallback (${timingReason})`);
-        if (effectiveMaxSubtitleEndTime && effectiveMaxSubtitleEndTime > 0) {
-          srtContent = trimSrtToMaxEndTime(srtContent, effectiveMaxSubtitleEndTime);
-        }
-        if (maxWordsPerLine === 0) {
-          srtContent = normalizeSrtTextLines(srtContent, formatter);
-        }
         shouldWriteSrt = true;
         logger.debug(
           maxWordsPerLine === 0

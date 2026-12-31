@@ -7,6 +7,78 @@ const vm = require("node:vm");
 const srt = require("../plugin/lib/srt");
 const { normalizeFormatterOptions, parseVocabulary } = require("../plugin/lib/utils");
 
+function cue(text, end = "00:00:05,000") {
+  return `1\n00:00:00,000 --> ${end}\n${text}`;
+}
+
+function captionText(content) {
+  return content.split("\n\n").map((block) => block.split("\n").slice(2).join("\n"));
+}
+
+test("Shorts preserves natural boundaries before stripping punctuation", () => {
+  const { timingKey } = require("../plugin/lib/whisper-timing");
+  const text = "Halo dunia. Mari mulai sekarang!";
+  const options = { maxWordsPerLine: 3, maxLines: 1, formatterOptions: { removePunctuation: true } };
+  const timings = new Map([[timingKey(0, 5000, text), text.split(" ").map((text, i) =>
+    ({ text, start: i * 900, end: i * 900 + 850 }))]]);
+  const timingStats = { matched: 0, fallback: 0 };
+  for (const alignment of [undefined, timings]) {
+    assert.deepEqual(captionText(srt.formatCaptions(cue(text), { ...options, timings: alignment, timingStats })),
+      ["Halo dunia", "Mari mulai sekarang"]);
+  }
+  assert.deepEqual(timingStats, { matched: 1, fallback: 1 });
+  assert.deepEqual(captionText(srt.formatCaptions(cue("Halo—dunia ! Mari mulai sekarang!"), options)),
+    ["Halo dunia", "Mari mulai sekarang"]);
+  const { rules } = parseVocabulary("Adobe Premiere Pro");
+  assert.deepEqual(captionText(srt.formatCaptions(cue("Coba pakai Adobe Premiere Pro"), { ...options, rules })),
+    ["Coba pakai", "Adobe Premiere Pro"]);
+  for (const [text, expected] of [
+    ["Kita pergi dan beli kopi", ["Kita pergi", "dan beli kopi"]],
+    ["We left and got coffee", ["We left", "and got coffee"]],
+  ]) {
+    assert.deepEqual(captionText(srt.formatCaptions(cue(text), options)), expected);
+  }
+  assert.deepEqual(captionText(srt.formatCaptions(cue(text, "00:00:00,002"), options)), [text.replace(/[.!]/g, "")]);
+  const unspaced = "今日は字幕を編集します。明日も練習します。";
+  const result = captionText(srt.formatCaptions(cue(unspaced), options));
+  assert.ok(result.every((line) => !line.includes("\n")));
+  assert.equal(result.join(""), unspaced.slice(0, -1));
+});
+
+test("Smart splits at a medium pause only when eligible, and always at 500 ms", () => {
+  const { timingKey } = require("../plugin/lib/whisper-timing");
+  const text = "one two three four";
+  for (const [gap, expected] of [[249, 1], [300, 2], [500, 2]]) {
+    const starts = [0, 900, 1800 + gap, 3100];
+    const ends = [850, 1800, 3000, 4000];
+    const timings = new Map([[timingKey(0, 4000, text), text.split(" ").map((text, i) =>
+      ({ text, start: starts[i], end: ends[i] }))]]);
+    const windows = srt.captionWindows(srt.layoutCaptions(cue(text, "00:00:04,000"), { timings }));
+    assert.equal(windows.length, expected);
+    if (expected === 2) assert.equal(windows[1].start, (1800 + gap) / 1000);
+  }
+});
+
+test("reading duration extends dense cues only within speech, range and neighboring cue limits", () => {
+  const { timingKey } = require("../plugin/lib/whisper-timing");
+  const text = "a".repeat(34);
+  const input = cue(text, "00:00:01,000");
+  const timings = new Map([[timingKey(0, 1000, text), [{ text, start: 0, end: 1000 }]]]);
+  for (const timing of [timings, undefined]) {
+    for (const [maxSubtitleEndTime, end] of [[undefined, 1.2], [1.1, 1.1], [0.0004, null]]) {
+      assert.deepEqual(srt.captionWindows(srt.layoutCaptions(input, { timings: timing, maxSubtitleEndTime })),
+        end === null ? [] : [{ start: 0, end }]);
+    }
+    const next = "2\n00:00:01,100 --> 00:00:02,100\nnext";
+    const windows = srt.captionWindows(srt.layoutCaptions(input + "\n\n" + next, { timings: timing }));
+    assert.equal(windows[0].end, windows[1].start);
+  }
+  const short = cue("short", "00:00:01,000");
+  const next = "2\n00:00:01,100 --> 00:00:02,100\nnext";
+  const shortTiming = new Map([[timingKey(0, 1000, "short"), [{ text: "short", start: 0, end: 1000 }]]]);
+  assert.equal(srt.captionWindows(srt.layoutCaptions(short + "\n\n" + next, { timings: shortTiming }))[0].end, 1.1);
+});
+
 test("text corrections carry absolute word windows through filtering and word splits", () => {
   const { timingKey } = require("../plugin/lib/whisper-timing");
   const block = "3\n00:00:02,000 --> 00:00:04,000\nafter effects. go—now!";

@@ -175,7 +175,6 @@
     </div>
     </div>
 
-    <div class="container">
     <!-- Transcribe -->
     <div id="transcribe-tab" class="main-view">
       <section class="sequence-context control-group" aria-label="Active sequence">
@@ -460,38 +459,56 @@
       <details class="format-section control-group">
         <summary>
           <strong>Subtitle Format</strong>
-          <span id="format-summary" class="disclosure-note">Smart Auto · Remove punctuation · Original case</span>
+          <span id="format-summary" class="disclosure-note">Auto · 2 lines</span>
         </summary>
         <div class="formatter-panel">
+          <div class="formatter-case" role="radiogroup" aria-labelledby="content-type-label">
+            <span id="content-type-label" class="mini-label">Content type <span id="content-type-custom"></span></span>
+            <div class="content-preset-options">
+              <label class="mini-check"><input type="radio" name="content-type" id="content-type-auto" value="auto" checked /><span>Auto</span></label>
+              <label class="mini-check"><input type="radio" name="content-type" id="content-type-shorts" value="shorts" /><span>Shorts</span></label>
+              <label class="mini-check"><input type="radio" name="content-type" id="content-type-youtube" value="youtube" /><span>YouTube</span></label>
+              <label class="mini-check"><input type="radio" name="content-type" id="content-type-podcast" value="podcast" /><span>Podcast</span></label>
+            </div>
+          </div>
           <div class="formatter-slider-row">
             <label for="max-words-per-line-slider" class="mini-label">Words/line</label>
             <input type="range" id="max-words-per-line-slider" class="slider-input" min="0" max="12" step="1" value="0"
-              aria-valuetext="Auto" title="Auto uses sentence breaks, short pauses and duration. Set a number for words per line. Up to two lines per caption." />
+              aria-valuetext="Auto" title="Auto wraps by text length and uses sentence breaks, short pauses and duration. Set a number to limit words per line." />
             <span id="max-words-per-line-value" class="slider-value">Auto</span>
           </div>
 
-          <div class="formatter-mini-grid">
-            <label class="mini-check" title="Remove punctuation at word edges; marks inside words and numbers stay">
-              <input type="checkbox" id="formatter-remove-punctuation-toggle" checked />
-              <span>Remove punctuation</span>
-            </label>
-            <div class="formatter-case" role="radiogroup" aria-labelledby="formatter-case-label">
-              <span id="formatter-case-label" class="mini-label">Sentence start</span>
-              <div class="formatter-case-options">
-                <label class="mini-check" title="Keep the casing Whisper produced">
-                  <input type="radio" name="formatter-case" id="formatter-case-original" checked />
-                  <span>Original</span>
-                </label>
-                <label class="mini-check" title="Uppercase the first letter of each subtitle">
-                  <input type="radio" name="formatter-case" id="formatter-capitalize-toggle" />
-                  <span>Capitalize</span>
-                </label>
-                <label class="mini-check" title="Lowercase the first letter of each sentence">
-                  <input type="radio" name="formatter-case" id="formatter-remove-capitalization-toggle" />
-                  <span>Lowercase</span>
-                </label>
-              </div>
+          <div class="formatter-case" role="radiogroup" aria-labelledby="max-lines-label">
+            <span id="max-lines-label" class="mini-label">Max lines</span>
+            <div class="formatter-case-options max-lines-options">
+              <label class="mini-check"><input type="radio" id="max-lines-1" name="max-lines" value="1" /><span>1</span></label>
+              <label class="mini-check"><input type="radio" id="max-lines-2" name="max-lines" value="2" checked /><span>2</span></label>
             </div>
+          </div>
+          <div class="formatter-case" role="radiogroup" aria-labelledby="formatter-case-label">
+            <span id="formatter-case-label" class="mini-label">Sentence start</span>
+            <div class="formatter-case-options">
+              <label class="mini-check" title="Keep the casing Whisper produced">
+                <input type="radio" name="formatter-case" id="formatter-case-original" checked />
+                <span>Original</span>
+              </label>
+              <label class="mini-check" title="Uppercase the first letter of each subtitle">
+                <input type="radio" name="formatter-case" id="formatter-capitalize-toggle" />
+                <span>Capitalize</span>
+              </label>
+              <label class="mini-check" title="Lowercase the first letter of each sentence">
+                <input type="radio" name="formatter-case" id="formatter-remove-capitalization-toggle" />
+                <span>Lowercase</span>
+              </label>
+            </div>
+          </div>
+          <label class="panel-check" title="Remove punctuation at word edges; marks inside words and numbers stay">
+            <input type="checkbox" id="formatter-remove-punctuation-toggle" checked />
+            <span>Remove punctuation</span>
+          </label>
+          <div class="format-preview-panel">
+            <div class="mini-label">Format preview · Sample text</div>
+            <div id="format-preview">Preview unavailable</div>
           </div>
         </div>
       </details>
@@ -506,6 +523,8 @@
           <p id="vocabulary-error" aria-live="polite"></p>
         </div>
       </details>
+    </div>
+
       <!-- Result notice, progress, and actions -->
       <footer id="transcribe-footer" class="transcribe-button-container" aria-label="Transcription actions">
         <progress id="progress-bar" class="progress-bar hidden" max="100" value="0" aria-hidden="true"></progress>
@@ -527,9 +546,6 @@
         </div>
         <span id="progress-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
       </footer>
-    </div>
-
-    </div>
   </div>
 
   <script src="js/CSInterface.js"></script>

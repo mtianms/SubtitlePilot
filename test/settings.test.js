@@ -80,6 +80,21 @@ test("Vocabulary parses legacy terms and mixed rules with original line numbers"
   assert.equal(validateTranscribeOptions({ ...options, prompt: prompt + "y" }).valid, false);
 });
 
+test("maxLines accepts only integer 1 and 2 and persists both values", () => {
+  const { validateTranscribeOptions } = require("../plugin/lib/utils");
+  const options = { audioPath: __filename, outputPath: "captions.srt" };
+  for (const maxLines of [1, 2]) assert.equal(validateTranscribeOptions({ ...options, maxLines }).valid, true);
+  for (const maxLines of [0, 3, "1", 1.5]) {
+    assert.deepEqual(validateTranscribeOptions({ ...options, maxLines }).errors, ["maxLines must be 1 or 2"]);
+  }
+  runScenario(() => {
+    for (const maxLines of [1, 2]) {
+      assert.deepEqual(newApi().saveSettings({ maxLines }), { success: true });
+      assert.equal(newApi().getSettings().maxLines, maxLines);
+    }
+  });
+});
+
 test("multiline Vocabulary survives a settings reload including an invalid draft", () => {
   runScenario(() => {
     const vocabulary = "Adobe\n chat gpt => ChatGPT\nunfinished => ";

@@ -50,7 +50,27 @@ password=$(cat /proc/sys/kernel/random/uuid)
     -e WINEDLLOVERRIDES='mscoree,mshtml=' "$image" sh -eu -c '
         sign() { /usr/lib/wine/wine64 ZXPSignCmd.exe "$@"; }
         sign -selfSignedCert ID Jakarta SubtitlePilot SubtitlePilot "$1" local.p12 -validityDays 1095
-        sign -sign plugin package.zxp local.p12 "$1"
+        sign -sign plugin package.zxp local.p12 "$1" &
+        signer_pid=$!
+        i=0
+        while kill -0 "$signer_pid" 2>/dev/null; do
+            case $((i % 4)) in
+                0) frame="|" ;;
+                1) frame="/" ;;
+                2) frame="-" ;;
+                3) frame="\\" ;;
+            esac
+            printf "\rSigning plugin and Windows runtime [%s]" "$frame" >&2
+            i=$((i + 1))
+            sleep 0.25
+        done
+        if wait "$signer_pid"; then
+            printf "\rSigning plugin and Windows runtime [done]\n" >&2
+        else
+            status=$?
+            printf "\rSigning plugin and Windows runtime [failed]\n" >&2
+            exit "$status"
+        fi
         sign -verify package.zxp -skipOnlineRevocationChecks
     ' sh "$password"
 
