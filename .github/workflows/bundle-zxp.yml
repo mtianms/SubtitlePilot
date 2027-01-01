@@ -35,7 +35,8 @@ jobs:
           $manifest = [xml](Get-Content -Raw 'plugin/CSXS/manifest.xml')
           $version = [version]$manifest.ExtensionManifest.ExtensionBundleVersion
           $dist = New-Item -ItemType Directory -Force 'dist'
-          $zxp = Join-Path $dist.FullName "SubtitlePilot-$version-win-x64.zxp"
+          $timestamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+          $zxp = Join-Path $dist.FullName "SubtitlePilot-$version-win-x64-$timestamp.zxp"
           $password = [guid]::NewGuid().ToString('N')
           try {
             & $signer -selfSignedCert ID Jakarta SubtitlePilot SubtitlePilot $password $certificate -validityDays 1095
