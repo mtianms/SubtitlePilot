@@ -19,6 +19,7 @@
         <button type="button" id="close-modal-btn" class="close-btn" aria-label="Close settings">
           &times;
         </button>
+        <p id="settings-save-status" role="status" aria-live="polite" aria-atomic="true"></p>
       </div>
       <div class="modal-body">
         <h3>Processing</h3>
@@ -156,7 +157,7 @@
     <div id="app-header" class="header-wrapper">
     <div class="header">
       <h1 class="header-brand">
-        <img src="assets/logo.svg" width="26" height="26" alt="" />
+        <img src="assets/logo.svg" width="21" height="21" alt="" />
         <span class="header-brand-copy">
           <span>SubtitlePilot</span>
           <small class="header-version">V1.3.0</small>
@@ -462,54 +463,43 @@
           <span id="format-summary" class="disclosure-note">Auto · 2 lines</span>
         </summary>
         <div class="formatter-panel">
-          <div class="formatter-case" role="radiogroup" aria-labelledby="content-type-label">
-            <span id="content-type-label" class="mini-label">Content type <span id="content-type-custom"></span></span>
+          <div class="formatter-case" role="radiogroup" aria-labelledby="subtitle-length-label">
+            <span id="subtitle-length-label" class="mini-label">Subtitle length <span id="subtitle-length-custom"></span></span>
             <div class="content-preset-options">
-              <label class="mini-check"><input type="radio" name="content-type" id="content-type-auto" value="auto" checked /><span>Auto</span></label>
-              <label class="mini-check"><input type="radio" name="content-type" id="content-type-shorts" value="shorts" /><span>Shorts</span></label>
-              <label class="mini-check"><input type="radio" name="content-type" id="content-type-youtube" value="youtube" /><span>YouTube</span></label>
-              <label class="mini-check"><input type="radio" name="content-type" id="content-type-podcast" value="podcast" /><span>Podcast</span></label>
+              <label class="mini-check"><input type="radio" name="subtitle-length" id="subtitle-length-auto" value="auto" checked /><span>Auto</span></label>
+              <label class="mini-check"><input type="radio" name="subtitle-length" id="subtitle-length-short" value="short" /><span>Short</span></label>
+              <label class="mini-check"><input type="radio" name="subtitle-length" id="subtitle-length-medium" value="medium" /><span>Medium</span></label>
+              <label class="mini-check"><input type="radio" name="subtitle-length" id="subtitle-length-long" value="long" /><span>Long</span></label>
             </div>
           </div>
-          <div class="formatter-slider-row">
-            <label for="max-words-per-line-slider" class="mini-label">Words/line</label>
-            <input type="range" id="max-words-per-line-slider" class="slider-input" min="0" max="12" step="1" value="0"
-              aria-valuetext="Auto" title="Auto wraps by text length and uses sentence breaks, short pauses and duration. Set a number to limit words per line." />
-            <span id="max-words-per-line-value" class="slider-value">Auto</span>
-          </div>
-
-          <div class="formatter-case" role="radiogroup" aria-labelledby="max-lines-label">
-            <span id="max-lines-label" class="mini-label">Max lines</span>
-            <div class="formatter-case-options max-lines-options">
-              <label class="mini-check"><input type="radio" id="max-lines-1" name="max-lines" value="1" /><span>1</span></label>
-              <label class="mini-check"><input type="radio" id="max-lines-2" name="max-lines" value="2" checked /><span>2</span></label>
+          <details class="format-more">
+            <summary>More settings</summary>
+            <div class="formatter-slider-row">
+              <label for="max-words-per-line-slider" class="mini-label">Words/line</label>
+              <input type="range" id="max-words-per-line-slider" class="slider-input" min="0" max="12" step="1" value="0"
+                aria-valuetext="Auto" title="Auto wraps by text length and uses sentence breaks, short pauses and duration. Set a number to limit words per line." />
+              <span id="max-words-per-line-value" class="slider-value">Auto</span>
             </div>
-          </div>
-          <div class="formatter-case" role="radiogroup" aria-labelledby="formatter-case-label">
-            <span id="formatter-case-label" class="mini-label">Sentence start</span>
-            <div class="formatter-case-options">
-              <label class="mini-check" title="Keep the casing Whisper produced">
-                <input type="radio" name="formatter-case" id="formatter-case-original" checked />
-                <span>Original</span>
-              </label>
-              <label class="mini-check" title="Uppercase the first letter of each subtitle">
-                <input type="radio" name="formatter-case" id="formatter-capitalize-toggle" />
-                <span>Capitalize</span>
-              </label>
-              <label class="mini-check" title="Lowercase the first letter of each sentence">
-                <input type="radio" name="formatter-case" id="formatter-remove-capitalization-toggle" />
-                <span>Lowercase</span>
-              </label>
+            <div class="formatter-select-row">
+              <label for="max-lines" class="mini-label">Max lines</label>
+              <select id="max-lines">
+                <option value="1">1</option>
+                <option value="2" selected>2</option>
+              </select>
             </div>
-          </div>
-          <label class="panel-check" title="Remove punctuation at word edges; marks inside words and numbers stay">
-            <input type="checkbox" id="formatter-remove-punctuation-toggle" checked />
-            <span>Remove punctuation</span>
-          </label>
-          <div class="format-preview-panel">
-            <div class="mini-label">Format preview · Sample text</div>
-            <div id="format-preview">Preview unavailable</div>
-          </div>
+            <div class="formatter-select-row">
+              <label for="sentence-start" class="mini-label">Sentence start</label>
+              <select id="sentence-start">
+                <option value="original" selected>Original</option>
+                <option value="capitalize">Capitalize</option>
+                <option value="lowercase">Lowercase</option>
+              </select>
+            </div>
+            <label class="panel-check" title="Remove punctuation at word edges; marks inside words and numbers stay">
+              <input type="checkbox" id="formatter-remove-punctuation-toggle" checked />
+              <span>Remove punctuation</span>
+            </label>
+          </details>
         </div>
       </details>
 
@@ -518,8 +508,8 @@
         <div class="vocabulary-editor">
           <textarea id="vocabulary-input" class="text-input" rows="4" maxlength="400" autocomplete="off"
             aria-label="Vocabulary" aria-describedby="vocabulary-hint vocabulary-error"
-            placeholder="Correct spellings in your captions.&#10;Separate terms by commas or lines.&#10;e.g. After Effects, DaVinci Resolve"></textarea>
-          <span id="vocabulary-hint" hidden>Enter preferred spellings, one per line or separated by commas. For different words, put each source =&gt; replacement rule on its own line.</span>
+            placeholder="Enter preferred spellings separated by commas or line breaks."></textarea>
+          <span id="vocabulary-hint" hidden>Separate preferred spellings with commas or line breaks, and put each source =&gt; replacement rule on its own line.</span>
           <p id="vocabulary-error" aria-live="polite"></p>
         </div>
       </details>
@@ -529,9 +519,11 @@
       <footer id="transcribe-footer" class="transcribe-button-container" aria-label="Transcription actions">
         <progress id="progress-bar" class="progress-bar hidden" max="100" value="0" aria-hidden="true"></progress>
         <div id="panel-notice" class="panel-notice is-empty" role="status" aria-live="polite" aria-atomic="true">
+          <span id="panel-notice-icon" class="panel-notice-icon" aria-hidden="true"></span>
           <span id="panel-notice-text" class="panel-notice-text"></span>
           <button type="button" id="panel-notice-action" class="secondary-btn small-btn hidden"></button>
           <button type="button" id="panel-notice-close" class="close-btn notice-close hidden" aria-label="Dismiss message">&times;</button>
+          <span id="panel-notice-timer" class="panel-notice-timer" aria-hidden="true"></span>
         </div>
         <label class="panel-check footer-output"
           title="Keep the SRT file in the project folder under SubtitlePilot. When off, it is removed after the captions are added to the timeline.">

@@ -162,6 +162,7 @@
 
     // Settings Modal
     settingsModal: document.getElementById("settings-modal"),
+    settingsSaveStatus: document.getElementById("settings-save-status"),
     closeModalBtn: document.getElementById("close-modal-btn"),
     modelsList: document.getElementById("models-list"),
     modelsTotalSize: document.getElementById("models-total-size"),
@@ -180,13 +181,8 @@
     formatterRemovePunctuationToggle: document.getElementById(
       "formatter-remove-punctuation-toggle",
     ),
-    formatterCapitalizeToggle: document.getElementById(
-      "formatter-capitalize-toggle",
-    ),
-    formatterRemoveCapitalizationToggle: document.getElementById(
-      "formatter-remove-capitalization-toggle",
-    ),
-    formatterCaseOriginal: document.getElementById("formatter-case-original"),
+    maxLinesSelect: document.getElementById("max-lines"),
+    sentenceStartSelect: document.getElementById("sentence-start"),
 
     // Confirm Dialog
     confirmDialog: document.getElementById("confirm-dialog"),
@@ -212,6 +208,7 @@
     progressStatus: document.getElementById("progress-status"),
     progressBar: document.getElementById("progress-bar"),
     panelNotice: document.getElementById("panel-notice"),
+    panelNoticeIcon: document.getElementById("panel-notice-icon"),
     panelNoticeText: document.getElementById("panel-notice-text"),
     panelNoticeAction: document.getElementById("panel-notice-action"),
     transcribeView: document.getElementById("transcribe-tab"),
@@ -227,7 +224,6 @@
     vocabularyError: document.getElementById("vocabulary-error"),
     vocabularyInput: document.getElementById("vocabulary-input"),
     formatSummary: document.getElementById("format-summary"),
-    formatPreview: document.getElementById("format-preview"),
     vocabularySummary: document.getElementById("vocabulary-summary"),
     clearLogBtn: document.getElementById("clear-log-btn"),
     copyLogBtn: document.getElementById("copy-log-btn"),
@@ -281,21 +277,74 @@
       : "status-text offline";
   }
 
+  const noticeIcons = { success: "✓", info: "i", warning: "!", error: "×" };
   let noticeAction = null;
+  let noticeTimerLine = document.getElementById("panel-notice-timer");
+  let noticeTimer = null;
+  let noticeRemaining = 0;
+  let noticeStartedAt = 0;
+  let noticeHovered = false;
+  let noticeFocused = false;
 
-  // Results stay visible in the panel; System Logs keep the technical detail.
-  function showNotice(message, type = "info", action = null) {
+  function stopNoticeTimer() {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
+  }
+
+  function syncNoticeTimer() {
+    const { classList } = elements.panelNotice;
+    const paused = noticeHovered || noticeFocused;
+    classList.toggle("is-paused", paused);
+    if (classList.contains("is-empty") || classList.contains("is-leaving") ||
+        classList.contains("is-persistent")) return;
+
+    if (paused) {
+      if (noticeTimer !== null) {
+        noticeRemaining = Math.max(0, noticeRemaining - (Date.now() - noticeStartedAt));
+        stopNoticeTimer();
+      }
+    } else if (noticeTimer === null) {
+      noticeStartedAt = Date.now();
+      noticeTimer = setTimeout(() => {
+        classList.add("is-leaving");
+        noticeTimer = setTimeout(clearNotice, 200);
+      }, noticeRemaining);
+    }
+  }
+
+  // System Logs keep the technical detail.
+  function showNotice(message, type = "info", action = null, persistent = false) {
+    stopNoticeTimer();
+    persistent = persistent || type === "error";
     elements.panelNotice.className = `panel-notice ${type}`;
+    elements.panelNotice.classList.toggle("is-persistent", persistent);
+    elements.panelNoticeIcon.textContent = noticeIcons[type];
     elements.panelNoticeText.textContent = message;
+    elements.panelNoticeText.scrollTop = 0;
     noticeAction = action ? action.run : null;
     elements.panelNoticeAction.textContent = action ? action.label : "";
     elements.panelNoticeAction.classList.toggle("hidden", !action);
     elements.panelNoticeClose.classList.remove("hidden");
+
+    // A fresh node restarts the countdown even when the notice type is unchanged.
+    const timerLine = document.createElement("span");
+    timerLine.className = "panel-notice-timer";
+    timerLine.setAttribute("aria-hidden", "true");
+    noticeTimerLine.replaceWith(timerLine);
+    noticeTimerLine = timerLine;
+    noticeRemaining = persistent ? 0 : 8000;
+    syncNoticeTimer();
   }
 
   function clearNotice() {
+    stopNoticeTimer();
+    noticeRemaining = 0;
+    noticeHovered = false;
+    noticeFocused = false;
     elements.panelNotice.className = "panel-notice is-empty";
+    elements.panelNoticeIcon.textContent = "";
     elements.panelNoticeText.textContent = "";
+    elements.panelNoticeAction.textContent = "";
     elements.panelNoticeAction.classList.add("hidden");
     elements.panelNoticeClose.classList.add("hidden");
     noticeAction = null;
@@ -437,13 +486,12 @@
 
   const CONTENT_PRESETS = {
     auto: [0, 2, true, false, "Auto"],
-    shorts: [3, 1, true, false, "Shorts"],
-    youtube: [7, 2, false, true, "YouTube"],
-    podcast: [8, 2, false, true, "Podcast"],
+    short: [3, 1, true, false, "Short"],
+    medium: [7, 2, false, true, "Medium"],
+    long: [8, 2, false, true, "Long"],
   };
   const contentPresets = Object.entries(CONTENT_PRESETS).map(([name, options]) =>
-    [document.getElementById(`content-type-${name}`), options]);
-  const maxLineControls = [document.getElementById("max-lines-1"), document.getElementById("max-lines-2")];
+    [document.getElementById(`subtitle-length-${name}`), options]);
 
   function sanitizeFormatterOptions(options = {}) {
     return DirectAPI ? DirectAPI.normalizeFormatterOptions(options) : options;
@@ -452,9 +500,8 @@
   function getFormatterOptionsFromUI() {
     return sanitizeFormatterOptions({
       removePunctuation: elements.formatterRemovePunctuationToggle?.checked,
-      capitalizeSentences: elements.formatterCapitalizeToggle?.checked,
-      removeCapitalization:
-        elements.formatterRemoveCapitalizationToggle?.checked,
+      capitalizeSentences: elements.sentenceStartSelect.value === "capitalize",
+      removeCapitalization: elements.sentenceStartSelect.value === "lowercase",
     });
   }
 
@@ -466,31 +513,20 @@
       elements.formatterRemovePunctuationToggle.checked =
         safeOptions.removePunctuation;
     }
-    if (elements.formatterCapitalizeToggle) {
-      elements.formatterCapitalizeToggle.checked =
-        safeOptions.capitalizeSentences;
-    }
-    if (elements.formatterRemoveCapitalizationToggle) {
-      elements.formatterRemoveCapitalizationToggle.checked =
-        safeOptions.removeCapitalization;
-    }
-    if (elements.formatterCaseOriginal) {
-      elements.formatterCaseOriginal.checked =
-        !safeOptions.capitalizeSentences && !safeOptions.removeCapitalization;
-    }
+    elements.sentenceStartSelect.value = safeOptions.capitalizeSentences
+      ? "capitalize" : safeOptions.removeCapitalization ? "lowercase" : "original";
   }
 
   function getLayoutOptionsFromUI() {
     return {
       maxWordsPerLine: Number(elements.maxWordsPerLineSlider.value),
-      maxLines: maxLineControls[0].checked ? 1 : 2,
+      maxLines: elements.maxLinesSelect.value === "1" ? 1 : 2,
       formatterOptions: getFormatterOptionsFromUI(),
     };
   }
 
   function setMaxLinesUI(value) {
-    maxLineControls[0].checked = value === 1;
-    maxLineControls[1].checked = value !== 1;
+    elements.maxLinesSelect.value = value === 1 ? "1" : "2";
   }
 
   function setMaxWordsPerLineUI(value) {
@@ -504,8 +540,7 @@
   }
 
   function renderFormatSummary() {
-    const options = getLayoutOptionsFromUI();
-    const { maxWordsPerLine: words, maxLines, formatterOptions } = options;
+    const { maxWordsPerLine: words, maxLines, formatterOptions } = getLayoutOptionsFromUI();
     const { removePunctuation, capitalizeSentences, removeCapitalization } = formatterOptions;
     let preset = "Custom";
     for (const [control, [presetWords, presetLines, punctuation, capitalize, label]] of contentPresets) {
@@ -513,34 +548,13 @@
         removePunctuation === punctuation && capitalizeSentences === capitalize && !removeCapitalization;
       if (control.checked) preset = label;
     }
-    document.getElementById("content-type-custom").textContent = preset === "Custom" ? "· Custom" : "";
+    document.getElementById("subtitle-length-custom").textContent = preset === "Custom" ? "· Custom" : "";
     const summary = [preset];
     if (words || preset === "Custom") {
       summary.push(`${words || "Auto"} ${words === 1 ? "word" : "words"}/line`);
     }
     summary.push(`${maxLines} ${maxLines === 1 ? "line" : "lines"}`);
     elements.formatSummary.textContent = summary.join(" · ");
-    renderFormatPreview(options);
-  }
-
-  function renderFormatPreview(options) {
-    let captions;
-    try {
-      captions = DirectAPI?.previewCaptions?.(options);
-    } catch (error) {
-      logVerbose("Format preview failed: " + error.message);
-    }
-    const preview = elements.formatPreview;
-    if (!Array.isArray(captions) || !captions.length) {
-      preview.textContent = "Preview unavailable";
-      return;
-    }
-    preview.textContent = "";
-    for (const caption of captions) {
-      const cue = document.createElement("div");
-      cue.textContent = caption;
-      preview.appendChild(cue);
-    }
   }
 
   function renderVocabularySummary() {
@@ -1399,11 +1413,9 @@
     const jobRunning = disabled && (state.operationInProgress || Boolean(state.downloadingModel));
     [
       elements.formatterRemovePunctuationToggle,
-      elements.formatterCaseOriginal,
-      elements.formatterCapitalizeToggle,
-      elements.formatterRemoveCapitalizationToggle,
+      elements.sentenceStartSelect,
       elements.maxWordsPerLineSlider,
-      ...maxLineControls,
+      elements.maxLinesSelect,
       ...contentPresets.map(([control]) => control),
       elements.vocabularyInput,
       elements.useInOutToggle,
@@ -2384,7 +2396,7 @@
       const showFile = require("fs").existsSync(srtPath)
         ? { label: isInTempDir(srtPath) ? "Show temporary SRT (7 days)" : "Show SRT", run: () => revealFile(srtPath) }
         : null;
-      showNotice("Transcription cancelled before captions were added.", "info", showFile);
+      showNotice("Transcription cancelled before captions were added.", "info", showFile, Boolean(showFile));
       return;
     }
     log(
@@ -2397,6 +2409,11 @@
     const saveSrtEnabled = state.saveSrtEnabled;
     state.importingCaptions = true;
     elements.cancelBtn.classList.add("hidden");
+    setProgressBar(null);
+    const importLabel = "Adding captions to timeline…";
+    const btnText = elements.transcribeBtn.querySelector(".btn-text");
+    if (btnText) btnText.textContent = importLabel;
+    if (elements.progressStatus) elements.progressStatus.textContent = importLabel;
     let importResult;
     try {
       importResult = await importSrtToTimeline(
@@ -2443,12 +2460,14 @@
         `${captions} created and imported to the Project panel, but not added to the timeline. Drag the SRT item onto the sequence to add it.`,
         "warning",
         showFile,
+        true,
       );
     } else {
       showNotice(
         `${captions} created, but Premiere could not import them. Import the SRT manually with File > Import.${isInTempDir(srtPath) ? " The temporary SRT is kept for up to 7 days." : ""}`,
         "warning",
         showFile,
+        true,
       );
     }
   }
@@ -2678,6 +2697,7 @@
     const wasOpen = !elements.settingsModal.classList.contains("hidden");
     elements.settingsModal.classList.add("hidden");
     elements.settingsModal.setAttribute("aria-hidden", "true");
+    elements.settingsSaveStatus.textContent = "";
     elements.settingsBtn.setAttribute("aria-expanded", "false");
     elements.uninstallStatus.classList.add("hidden");
     resetDiagnosticsUI();
@@ -3421,9 +3441,7 @@
     }
     [
       elements.formatterRemovePunctuationToggle,
-      elements.formatterCaseOriginal,
-      elements.formatterCapitalizeToggle,
-      elements.formatterRemoveCapitalizationToggle,
+      elements.sentenceStartSelect,
     ].forEach((control) => {
       if (!control) return;
       control.addEventListener("change", () => {
@@ -3443,13 +3461,9 @@
         saveSettingsPatch(getLayoutOptionsFromUI());
       });
     }
-    maxLineControls.forEach((control, index) => {
-      control.addEventListener("change", () => {
-        if (!control.checked) return;
-        setMaxLinesUI(index + 1);
-        renderFormatSummary();
-        saveSetting("maxLines", index + 1);
-      });
+    elements.maxLinesSelect.addEventListener("change", () => {
+      renderFormatSummary();
+      saveSetting("maxLines", elements.maxLinesSelect.value === "1" ? 1 : 2);
     });
 
     // Initialize all custom dropdowns (Model, Language, Device)
@@ -3487,7 +3501,31 @@
     });
     elements.panelNoticeClose.addEventListener("click", () => {
       clearNotice();
-      elements.transcribeBtn.focus();
+      const { cancelBtn, transcribeBtn, settingsBtn } = elements;
+      if (!cancelBtn.disabled && !cancelBtn.classList.contains("hidden")) {
+        cancelBtn.focus();
+      } else if (!transcribeBtn.disabled) {
+        transcribeBtn.focus();
+      } else {
+        settingsBtn.focus();
+      }
+    });
+    elements.panelNotice.addEventListener("mouseenter", () => {
+      noticeHovered = true;
+      syncNoticeTimer();
+    });
+    elements.panelNotice.addEventListener("mouseleave", () => {
+      noticeHovered = false;
+      syncNoticeTimer();
+    });
+    elements.panelNotice.addEventListener("focusin", () => {
+      noticeFocused = true;
+      syncNoticeTimer();
+    });
+    elements.panelNotice.addEventListener("focusout", (event) => {
+      if (elements.panelNotice.contains(event.relatedTarget)) return;
+      noticeFocused = false;
+      syncNoticeTimer();
     });
     window.addEventListener("focus", refreshSequenceInfo);
     document.documentElement.addEventListener("mouseenter", refreshSequenceInfo);
@@ -3671,12 +3709,17 @@
     try {
       if (!DirectAPI) return;
       const result = DirectAPI.saveSettings(payload);
-      if (!result || !result.success) {
-        log("Settings were not saved. Check write access and settings.json.lock in the data folder before retrying.", "error");
-      }
+      if (result && result.success) return;
+      log("Settings were not saved. Check write access and settings.json.lock in the data folder before retrying.", "error");
     } catch (e) {
       logVerbose("Failed to save setting: " + e.message);
       log("Settings were not saved. See System Logs for details.", "error");
+    }
+    const message = "Some settings changes could not be saved. They may reset when SubtitlePilot reopens.";
+    if (elements.settingsModal.classList.contains("hidden")) {
+      showNotice(message, "error");
+    } else {
+      elements.settingsSaveStatus.textContent = message;
     }
   }
 

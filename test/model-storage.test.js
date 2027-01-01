@@ -448,18 +448,16 @@ test("Vocabulary sends only hints to Whisper, corrects both layouts and preserve
   });
 });
 
-test("one-line transcription applies Vocabulary and matches local preview without timing", () => {
+test("one-line transcription applies Vocabulary and preserves all words", () => {
   runScenario(async () => {
     const layout = { maxWordsPerLine: 3, maxLines: 1, formatterOptions: { removePunctuation: true } };
-    const preview = api.previewCaptions(layout);
-    assert.equal(proc, undefined);
     const operation = startTranscription(null, { ...options, ...layout, prompt: "editing => mengedit" });
     await operation.started;
     writeSrt("1\n00:00:00,000 --> 00:00:05,000\nHari ini kita belajar editing video. besok kita latihan lagi!");
     proc.emit("close", 0);
     const result = await operation.pending;
     const cues = result.srtContent.split("\n\n").map((cue) => cue.split("\n").slice(2).join("\n"));
-    assert.deepEqual(cues, preview);
+    assert.equal(cues.join(" "), "Hari ini kita belajar mengedit video besok kita latihan lagi");
     assert.equal(cues.length, 4);
     assert.ok(cues.every((text) => !/[\n.!]/.test(text) && text.split(" ").length <= 3));
     assert.match(cues.join(" "), /belajar mengedit video/);

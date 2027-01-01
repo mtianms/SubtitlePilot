@@ -28,6 +28,13 @@ function element() {
     get textContent() { return text + this.children.map((child) => child.textContent).join(""); },
     set textContent(value) { text = value; this.children.length = 0; },
     attributes: {},
+    get className() { return [...classes].join(" "); },
+    set className(value) {
+      classes.clear();
+      for (const name of value.split(/\s+/)) {
+        if (name) classes.add(name);
+      }
+    },
     classList: {
       add: (...names) => names.forEach((name) => classes.add(name)),
       remove: (...names) => names.forEach((name) => classes.delete(name)),
@@ -49,7 +56,16 @@ function element() {
       for (const handler of listeners.get(event.type) || []) handler(event);
     },
     focus() { this.focused = true; },
-    appendChild(child) { this.children.push(child); },
+    appendChild(child) { child.parent = this; this.children.push(child); },
+    replaceWith(next) {
+      if (!this.parent) return;
+      next.parent = this.parent;
+      this.parent.children[this.parent.children.indexOf(this)] = next;
+      this.parent = null;
+    },
+    contains(node) {
+      return this === node || this.children.some((child) => child.contains(node));
+    },
   };
 }
 
@@ -116,7 +132,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     state, elements, startTranscription, cancelTranscription, handleExportResult,
     exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
     initDropdownKeyboard, initDropdownSearch, loadSettings, initEventListeners,
-    changeModelsDir, describeRange,
+    changeModelsDir, describeRange, showNotice, clearNotice,
     renderSequenceInfo, refreshSequenceInfo,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
@@ -124,6 +140,9 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   };`;
   vm.runInNewContext(source.slice(0, end) + exposed + source.slice(end), context);
   const panel = context.panel;
+  for (const id of ["panel-notice-action", "panel-notice-close", "panel-notice-timer"]) {
+    panel.elements.panelNotice.appendChild(context.document.getElementById(id));
+  }
   Object.assign(panel.state, {
     apiReady: true, setupComplete: true, startupReady: true, modelReady: true,
   });
@@ -144,10 +163,145 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   };
 }
 
-test("editable presets and local previews survive settings reloads and preview failures", () => {
-  const { previewCaptions } = require("../plugin/lib/api");
+for (const type of ["success", "info", "warning"]) {
+  test(`${type} notice fades after eight seconds and clears 200ms later`, () => {
+    const panel = loadPanel();
+    const { panelNotice, panelNoticeText } = panel.elements;
+    panel.showNotice("A", type);
+    panel.advance(7999);
+    assert.equal(panelNoticeText.textContent, "A");
+    assert.equal(panelNotice.classList.contains("is-leaving"), false);
+    panel.advance(1);
+    assert.equal(panelNotice.classList.contains("is-leaving"), true);
+    panel.advance(199);
+    assert.equal(panelNoticeText.textContent, "A");
+    panel.advance(1);
+    assert.equal(panelNoticeText.textContent, "");
+  });
+}
+
+for (const firstExit of ["mouseleave", "focusout"]) {
+  test(`notice stays paused when ${firstExit} leaves the other pause active`, () => {
+    const panel = loadPanel();
+    panel.initEventListeners();
+    const { panelNotice, panelNoticeText, panelNoticeClose } = panel.elements;
+    const send = (type, relatedTarget) => panelNotice.dispatchEvent({ type, relatedTarget });
+    panel.showNotice("A", "info", { label: "Show SRT", run() {} });
+    panel.advance(3000);
+    send("mouseenter");
+    send("focusin");
+    send(firstExit);
+    if (firstExit === "mouseleave") {
+      panel.advance(4000);
+      send("focusout", panelNoticeClose);
+      panel.advance(6000);
+    } else {
+      panel.advance(10000);
+    }
+    assert.equal(panelNoticeText.textContent, "A");
+    send(firstExit === "mouseleave" ? "focusout" : "mouseleave");
+    panel.advance(4999);
+    assert.equal(panelNoticeText.textContent, "A");
+    panel.advance(201);
+    assert.equal(panelNoticeText.textContent, "");
+  });
+}
+
+test("dismissing a notice returns focus to an operable button", () => {
+  for (const [transcribeDisabled, cancelHidden, cancelDisabled, expected] of [
+    [false, true, false, "transcribeBtn"],
+    [true, false, false, "cancelBtn"],
+    [true, true, false, "settingsBtn"],
+    [true, false, true, "settingsBtn"],
+  ]) {
+    const panel = loadPanel();
+    const { transcribeBtn, cancelBtn, panelNoticeText, panelNoticeClose } = panel.elements;
+    let focused;
+    for (const name of ["transcribeBtn", "cancelBtn", "settingsBtn"]) {
+      panel.elements[name].focus = () => { focused = name; };
+    }
+    transcribeBtn.disabled = transcribeDisabled;
+    cancelBtn.disabled = cancelDisabled;
+    cancelBtn.classList.toggle("hidden", cancelHidden);
+    panel.initEventListeners();
+    panel.showNotice("Warning", "warning");
+    panelNoticeClose.dispatchEvent({ type: "click" });
+    assert.equal(panelNoticeText.textContent, "");
+    assert.equal(focused, expected);
+  }
+});
+
+const settingsSaveWarning = "Some settings changes could not be saved. They may reset when SubtitlePilot reopens.";
+
+test("main panel settings save failure leaves the choice and shows a persistent notice", () => {
+  const panel = loadPanel({ saveSettings: () => ({ success: false }) });
+  const { settingsModal, saveSrtToggle, panelNoticeText } = panel.elements;
+  settingsModal.classList.add("hidden");
+  panel.initEventListeners();
+  saveSrtToggle.checked = !panel.state.saveSrtEnabled;
+  saveSrtToggle.dispatchEvent({ type: "change" });
+  panel.advance(30_000);
+  assert.equal(panelNoticeText.textContent, settingsSaveWarning);
+  assert.equal(panel.state.saveSrtEnabled, saveSrtToggle.checked);
+});
+
+test("Settings dialog save failure stays visible until close without a toast", () => {
+  let fail = false;
+  const panel = loadPanel({ saveSettings() {
+    if (fail) throw new Error("write rejected");
+    return { success: true };
+  } });
+  const { settingsModal, settingsBtn, closeModalBtn, verboseLoggingToggle, panelNoticeText } = panel.elements;
+  const status = panel.document.getElementById("settings-save-status");
+  settingsModal.classList.add("hidden");
+  panel.initEventListeners();
+  settingsBtn.dispatchEvent({ type: "click" });
+  verboseLoggingToggle.checked = true;
+  verboseLoggingToggle.dispatchEvent({ type: "change" });
+  assert.equal(status.textContent, "");
+  fail = true;
+  verboseLoggingToggle.checked = false;
+  verboseLoggingToggle.dispatchEvent({ type: "change" });
+  assert.equal(status.textContent, settingsSaveWarning);
+  assert.equal(panelNoticeText.textContent, "");
+  fail = false;
+  panel.elements.saveSrtToggle.dispatchEvent({ type: "change" });
+  assert.equal(status.textContent, settingsSaveWarning);
+  closeModalBtn.dispatchEvent({ type: "click" });
+  assert.equal(status.textContent, "");
+});
+
+test("a persistent error replaces an expiring notice and only runs its own action", () => {
+  const panel = loadPanel();
+  panel.initEventListeners();
+  const { panelNoticeText, panelNoticeAction, panelNoticeClose } = panel.elements;
+  const calls = [];
+  panel.showNotice("A", "info", { label: "Old", run: () => calls.push("old") });
+  panel.advance(7900);
+  panel.showNotice("B", "error", { label: "Retry", run: () => calls.push("retry") });
+  panel.advance(30000);
+  assert.equal(panelNoticeText.textContent, "B");
+  assert.equal(panelNoticeAction.textContent, "Retry");
+  panelNoticeAction.dispatchEvent({ type: "click" });
+  assert.deepEqual(calls, ["retry"]);
+  panelNoticeClose.dispatchEvent({ type: "click" });
+  panel.advance(30000);
+  assert.equal(panelNoticeText.textContent, "");
+});
+
+test("a same-type replacement during fade gets a fresh lifetime", () => {
+  const panel = loadPanel();
+  panel.showNotice("A", "success");
+  panel.advance(8100);
+  panel.showNotice("B", "success");
+  panel.advance(7999);
+  assert.equal(panel.elements.panelNoticeText.textContent, "B");
+  panel.advance(201);
+  assert.equal(panel.elements.panelNoticeText.textContent, "");
+});
+
+test("subtitle length presets and manual edits survive settings reloads", () => {
   let settings = { maxWordsPerLine: 3 };
-  let failPreview = false;
   const saved = [];
   const createPanel = () => {
     const panel = loadPanel({
@@ -156,10 +310,6 @@ test("editable presets and local previews survive settings reloads and preview f
         saved.push(JSON.parse(JSON.stringify(patch)));
         settings = { ...settings, ...patch };
         return { success: true };
-      },
-      previewCaptions(options) {
-        if (failPreview) throw new Error("Preview failed");
-        return previewCaptions(options);
       },
     });
     panel.initEventListeners();
@@ -173,59 +323,59 @@ test("editable presets and local previews survive settings reloads and preview f
     radio.checked = true;
     radio.dispatchEvent({ type: "change" });
   };
-  assert.equal(node("max-lines-2").checked, true);
-  assert.equal(node("content-type-custom").textContent, "· Custom");
+  assert.equal(node("max-lines").value, "2");
+  assert.equal(node("subtitle-length-custom").textContent, "· Custom");
   assert.equal(saved.length, 0);
 
-  select("content-type-shorts");
-  assert.equal(node("format-summary").textContent, "Shorts · 3 words/line · 1 line");
+  select("subtitle-length-short");
+  assert.equal(node("format-summary").textContent, "Short · 3 words/line · 1 line");
   assert.deepEqual(saved, [{
     maxWordsPerLine: 3, maxLines: 1,
     formatterOptions: { removePunctuation: true, trimWhitespace: true, capitalizeSentences: false, removeCapitalization: false },
   }]);
-  assert.equal(node("format-preview").children.length, 4);
-  assert.ok(node("format-preview").children.every(({ textContent }) => !/[\n.!]/.test(textContent)));
   panel.elements.formatterRemovePunctuationToggle.checked = false;
   panel.elements.formatterRemovePunctuationToggle.dispatchEvent({ type: "change" });
   assert.deepEqual(Object.keys(saved[1]), ["formatterOptions"]);
-  assert.equal(node("content-type-shorts").checked, false);
-  assert.equal(node("content-type-custom").textContent, "· Custom");
+  assert.equal(node("subtitle-length-short").checked, false);
+  assert.equal(node("subtitle-length-custom").textContent, "· Custom");
   assert.equal(node("format-summary").textContent, "Custom · 3 words/line · 1 line");
-  assert.match(node("format-preview").textContent, /video\./);
   panel = createPanel();
-  assert.equal(node("max-lines-1").checked, true);
-  assert.equal(node("content-type-custom").textContent, "· Custom");
+  assert.equal(node("max-lines").value, "1");
+  assert.equal(node("subtitle-length-custom").textContent, "· Custom");
   assert.equal(node("format-summary").textContent, "Custom · 3 words/line · 1 line");
   assert.equal(saved.length, 2);
 
   for (const [preset, words, capitalize, summary] of [
     ["auto", 0, false, "Auto · 2 lines"],
-    ["youtube", 7, true, "YouTube · 7 words/line · 2 lines"],
-    ["podcast", 8, true, "Podcast · 8 words/line · 2 lines"],
+    ["medium", 7, true, "Medium · 7 words/line · 2 lines"],
+    ["long", 8, true, "Long · 8 words/line · 2 lines"],
   ]) {
-    select(`content-type-${preset}`);
+    select(`subtitle-length-${preset}`);
     assert.equal(settings.maxWordsPerLine, words);
     assert.equal(settings.maxLines, 2);
     assert.equal(settings.formatterOptions.capitalizeSentences, capitalize);
     assert.equal(settings.formatterOptions.removePunctuation, !capitalize);
-    assert.equal(node("content-type-custom").textContent, "");
+    assert.equal(node("subtitle-length-custom").textContent, "");
     assert.equal(node("format-summary").textContent, summary);
   }
   const slider = panel.elements.maxWordsPerLineSlider;
-  const before = node("format-preview").textContent;
   slider.value = "1";
   slider.dispatchEvent({ type: "input" });
   assert.equal(node("format-summary").textContent, "Custom · 1 word/line · 2 lines");
-  assert.notEqual(node("format-preview").textContent, before);
   assert.equal(saved.length, 5);
-  failPreview = true;
-  select("max-lines-1");
-  assert.equal(node("format-preview").textContent, "Preview unavailable");
+  node("max-lines").value = "1";
+  node("max-lines").dispatchEvent({ type: "change" });
   assert.deepEqual(saved[5], { maxLines: 1 });
-  assert.equal(node("max-lines-1").disabled, false);
-  const withoutPreview = loadPanel({ getSettings: () => ({}) });
-  withoutPreview.loadSettings();
-  assert.equal(withoutPreview.elements.formatPreview.textContent, "Preview unavailable");
+  node("sentence-start").value = "lowercase";
+  node("sentence-start").dispatchEvent({ type: "change" });
+  panel = createPanel();
+  assert.equal(node("sentence-start").value, "lowercase");
+  assert.equal(node("format-summary").textContent, "Custom · 8 words/line · 1 line");
+  assert.equal(saved.length, 7);
+  select("subtitle-length-medium");
+  assert.equal(node("sentence-start").value, "capitalize");
+  assert.equal(settings.formatterOptions.removeCapitalization, false);
+  assert.equal(node("format-summary").textContent, "Medium · 7 words/line · 2 lines");
 });
 
 test("Words/line loads the saved value and immediately persists Auto", () => {
@@ -261,9 +411,8 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
   assert.equal(saved[0].maxWordsPerLine, 0);
   assert.equal(typeof saved[0].maxWordsPerLine, "number");
 
-  panel.elements.formatterCapitalizeToggle.checked = false;
-  panel.elements.formatterRemoveCapitalizationToggle.checked = true;
-  panel.elements.formatterRemoveCapitalizationToggle.dispatchEvent({ type: "change" });
+  panel.elements.sentenceStartSelect.value = "lowercase";
+  panel.elements.sentenceStartSelect.dispatchEvent({ type: "change" });
   assert.equal(panel.elements.formatSummary.textContent, "Custom · Auto words/line · 2 lines");
 
   panel.elements.vocabularyInput.value = " ";
@@ -505,6 +654,8 @@ test("export keeps Cancel visible and retains ownership until the host returns",
   await flush();
   assert.equal(panel.state.isExporting, true);
   assert.equal(panel.elements.cancelBtn.classList.contains("hidden"), false);
+  assert.equal(panel.elements.maxLinesSelect.disabled, true);
+  assert.equal(panel.elements.sentenceStartSelect.disabled, true);
   panel.cancelTranscription();
   await panel.startTranscription();
   assert.equal(panel.state.operationInProgress, true);
@@ -513,6 +664,8 @@ test("export keeps Cancel visible and retains ownership until the host returns",
   await operation;
   assert.equal(panel.state.operationInProgress, false);
   assert.equal(panel.elements.transcribeBtn.disabled, false);
+  assert.equal(panel.elements.maxLinesSelect.disabled, false);
+  assert.equal(panel.elements.sentenceStartSelect.disabled, false);
 });
 
 test("cancelling before import skips Premiere and cancelling during import is ignored", async () => {
@@ -531,12 +684,21 @@ test("cancelling before import skips Premiere and cancelling during import is ig
     imports++;
     finishImport = callback;
   });
+  const { transcribeBtn, progressBar, progressStatus, cancelBtn } = second.elements;
+  const buttonText = element();
+  transcribeBtn.querySelector = (selector) => selector === ".btn-text" ? buttonText : null;
+  progressBar.value = 100;
+  progressBar.classList.remove("hidden");
   const operation = second.handleTranscriptionComplete(
     { srtPath: path.join(os.tmpdir(), "caption-cancel-import.srt"), subtitleCount: 1 },
     {},
     sequence,
   );
   assert.equal(second.state.importingCaptions, true);
+  assert.equal(buttonText.textContent, "Adding captions to timeline…");
+  assert.equal(progressStatus.textContent, "Adding captions to timeline…");
+  assert.equal(progressBar.classList.contains("hidden"), true);
+  assert.equal(cancelBtn.classList.contains("hidden"), true);
   second.cancelTranscription();
   assert.equal(second.state.cancelRequested, false);
   assert.equal(cancels, 0);
@@ -564,9 +726,43 @@ test("failed SRT rescue exposes the temporary file and its retention period", as
     { ...sequence, projectPath: path.join(dir, "demo.prproj") },
   );
   assert.equal(fs.existsSync(srtPath), true);
+  panel.advance(30_000);
   assert.equal(panel.elements.panelNoticeAction.textContent, "Show temporary SRT (7 days)");
   assert.match(panel.elements.panelNoticeText.textContent, /kept for up to 7 days/);
   assert.equal(panel.elements.panelNoticeAction.classList.contains("hidden"), false);
+});
+
+test("SRT recovery stays visible after cancellation or bin import", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-recovery-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const srtPath = path.join(dir, "captions.srt");
+  fs.writeFileSync(srtPath, "captions");
+  for (const cancelled of [true, false]) {
+    const panel = loadPanel({}, (_script, callback) => callback(JSON.stringify({ success: true, mode: "bin" })));
+    panel.initEventListeners();
+    panel.state.saveSrtEnabled = true;
+    panel.state.cancelRequested = cancelled;
+    await panel.handleTranscriptionComplete({ srtPath, subtitleCount: 1 }, {}, sequence);
+    panel.advance(30_000);
+    assert.match(panel.elements.panelNoticeText.textContent, cancelled ? /cancelled/ : /Drag the SRT item/);
+    assert.equal(panel.elements.panelNoticeAction.textContent, "Show SRT");
+    if (cancelled) {
+      panel.elements.panelNoticeClose.dispatchEvent({ type: "click" });
+      assert.equal(panel.elements.panelNoticeText.textContent, "");
+      continue;
+    }
+    const notice = panel.elements.panelNotice;
+    const oldLine = notice.children.find((child) => child.classList.contains("panel-notice-timer"));
+    panel.showNotice("Done", "success");
+    assert.equal(notice.classList.contains("is-persistent"), false);
+    assert.ok(notice.children.some((child) => child !== oldLine && child.classList.contains("panel-notice-timer")));
+    panel.advance(7999);
+    assert.equal(notice.classList.contains("is-leaving"), false);
+    panel.advance(1);
+    assert.equal(notice.classList.contains("is-leaving"), true);
+    panel.advance(200);
+    assert.equal(panel.elements.panelNoticeText.textContent, "");
+  }
 });
 
 test("a returned bridge failure without WAV releases the workflow within ten seconds", async () => {
@@ -926,6 +1122,10 @@ test("validated export WAV bounds relative caption times, and the bridge receive
     }));
     await panel.startTranscription();
     assert.deepEqual(imports, [inPoint]);
+    assert.equal(panel.elements.transcribeBtn.disabled, false);
+    assert.equal(panel.elements.progressStatus.textContent, "");
+    assert.equal(panel.elements.progressBar.classList.contains("hidden"), true);
+    assert.equal(panel.elements.cancelBtn.classList.contains("hidden"), true);
   }
 });
 
