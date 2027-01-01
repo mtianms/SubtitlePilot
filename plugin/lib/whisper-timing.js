@@ -7,19 +7,22 @@ function createVadClock() {
   let tail = '';
   let skipping = false;
   let invalid = false;
+  let clippedTail = false;
   function line(text) {
     if (!text.includes('vad_segment_info:')) return;
     const match = record.exec(text);
     if (!match) { invalid = true; return; }
     const [start, end, vadStart, vadEnd] = match.slice(1).map((n) => Math.round(Number(n) * 1000));
     const last = ranges[ranges.length - 1];
+    const overhang = (end - start) - (vadEnd - vadStart);
     if (![start, end, vadStart, vadEnd].every(Number.isSafeInteger) || end <= start || vadEnd <= vadStart ||
-        Math.abs((end - start) - (vadEnd - vadStart)) > 10 ||
+        clippedTail || overhang < -10 || overhang > 40 ||
         (last && (start < last.end || vadStart < last.vadEnd))) {
       invalid = true;
       return;
     }
-    ranges.push({ vadStart, vadEnd, start, end });
+    clippedTail = overhang > 10;
+    ranges.push({ vadStart, vadEnd, start, end: clippedTail ? end - overhang : end });
   }
   return {
     push(chunk) {
@@ -123,6 +126,15 @@ function readSegment(segment, clock) {
   }
   if (words.map((item) => item.text).join(' ') !== normalize(segment.text) ||
       words.some((item, i) => !(item.end > item.start) || (i && item.start < words[i - 1].end))) return null;
+  for (const item of words) {
+    if (item.end - item.start <= 500) continue;
+    const i = clock.findIndex((range) => range.end > item.start);
+    const next = clock[i + 1];
+    if (i >= 0 && next && clock[i].end - item.start <= 150 &&
+        next.start - clock[i].end >= 500 && item.end > next.start && item.end <= next.end) {
+      item.start = next.start;
+    }
+  }
   return words.length ? words : null;
 }
 

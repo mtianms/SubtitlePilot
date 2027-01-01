@@ -27,6 +27,27 @@ test('streaming clock retains absolute WAV offsets after long silences', () => {
   assert.equal(createVadClock().finish(), null);
 });
 
+test('a split word straddling a long VAD gap starts with the resumed speech', () => {
+  const reader = createVadClock();
+  reader.push(line(0.20, 3.67, 0, 3.47) + '\n' + line(6.63, 8.45, 3.67, 5.46));
+  const clock = reader.finish();
+  const transcription = [segment('slot sangat terbatas', 3520, 8300, [
+    token(' sl', 3320, 3630), token('ot', 3630, 3840), token(' sangat', 3840, 4390), token(' terbatas', 4460, 5310),
+  ])];
+  const words = readWordTimings({ transcription }, clock).get(timingKey(3520, 8300, 'slot sangat terbatas'));
+  assert.equal(words[0].start, 6630);
+  assert.ok(words[0].end > 6630 && words[0].end <= words[1].start);
+});
+
+test('duration mismatch tolerance is limited to a short final overhang', () => {
+  for (const log of [line(0, 2, 0, 1.9), line(0, 2, 0, 2.03),
+    line(0, 2, 0, 1.97) + '\n' + line(3, 4, 2, 3)]) {
+    const reader = createVadClock();
+    reader.push(log);
+    assert.equal(reader.finish(), null);
+  }
+});
+
 test('a thousand variable silences do not accumulate timing error', () => {
   const reader = createVadClock();
   let start = 0;
