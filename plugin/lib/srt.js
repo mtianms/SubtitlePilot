@@ -761,6 +761,24 @@ async function countSrtFile(filePath) {
   }
 }
 
+function applyCaptionEnds(srtContent, endsMs) {
+  if (!endsMs) return srtContent;
+  const blocks = parseSrtBlocks(srtContent);
+  if (blocks.length !== endsMs.length) return srtContent;
+
+  let changed = false;
+  const updated = blocks.map(({ block, endTime, lines, timeLineIndex }, i) => {
+    if (endTime === null || !(endsMs[i] > Math.round(endTime * 1000))) return block;
+    lines[timeLineIndex] = lines[timeLineIndex].replace(
+      / --> \d{2}:\d{2}:\d{2},\d{3}/,
+      ` --> ${formatTime(endsMs[i] / 1000)}`,
+    );
+    changed = true;
+    return lines.join("\n");
+  });
+  return changed ? updated.join("\n\n") : srtContent;
+}
+
 function trimSrtToMaxEndTime(srtContent, maxEndTime) {
   const blocks = parseSrtBlocks(srtContent);
   if (blocks.length === 0) return srtContent;
@@ -834,6 +852,7 @@ module.exports = {
   layoutCaptions,
   formatCaptions,
   captionWindows,
+  applyCaptionEnds,
   removeHallucinations,
   applyVocabularyRules,
   normalizeSrtTextLines,

@@ -472,6 +472,12 @@ test("removeHallucinations drops credit captions and trailing outros that Whispe
   ].join("\n\n"), "mid-video outros and longer sentences stay; trailing outros and credits go");
 });
 
+test("applyCaptionEnds ignores mismatched results and never shortens a caption", () => {
+  const input = "1\n00:00:00,000 --> 00:00:02,000\nHello\nworld";
+  assert.equal(srt.applyCaptionEnds(input, [2500, 3000]), input);
+  assert.equal(srt.applyCaptionEnds(input, [1500]), input);
+});
+
 test("trimSrtToMaxEndTime caps and renumbers", () => {
   const srtContent = [
     "1",

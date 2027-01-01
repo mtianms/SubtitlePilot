@@ -17,7 +17,7 @@ const {
   isModelDownloadedUnlocked,
 } = require("./model-storage");
 const logger = require("./logger");
-const { peakLevelsDb } = require("./audio-levels");
+const { peakLevelsDb, extendSpeechEnds, SILENCE_DB } = require("./audio-levels");
 const { createVadClock, readWordTimings } = require("./whisper-timing");
 const {
   validateTranscribeOptions,
@@ -31,6 +31,7 @@ const {
 const {
   formatCaptions,
   captionWindows,
+  applyCaptionEnds,
   removeHallucinations,
   applyVocabularyRules,
   removeDuplicateCaptions,
@@ -47,9 +48,6 @@ function appendLimited(buffer, chunk, maxBytes) {
   if (next.length <= maxBytes) return next;
   return next.slice(next.length - maxBytes);
 }
-
-// VAD handles background sound. Only reject near-silence inside the cue itself.
-const SILENCE_DB = -60;
 
 // Per caption: true when the exported audio under it is silent, so its text was invented by Whisper.
 async function findSilentCaptions(audioPath, srtContent) {
@@ -597,6 +595,17 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       } catch (layoutErr) {
         logger.warn(`Caption post-processing failed; keeping Whisper output: ${layoutErr.message}`);
         srtContent = originalSrtContent;
+      }
+
+      if (shouldWriteSrt && whisperOutput.clock) {
+        try {
+          const ends = await extendSpeechEnds(
+            audioPath, captionWindows(srtContent), whisperOutput.clock, effectiveMaxSubtitleEndTime,
+          );
+          srtContent = applyCaptionEnds(srtContent, ends);
+        } catch (error) {
+          logger.warn(`Speech tail check skipped: ${error.message}`);
+        }
       }
 
       if (shouldWriteSrt && srtContent !== originalSrtContent) {

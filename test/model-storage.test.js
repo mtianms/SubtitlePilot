@@ -397,6 +397,27 @@ test("one Whisper pass aligns both layouts to speech early and late, with bounde
   });
 });
 
+test("unreadable WAV during speech tail analysis preserves the formatted SRT", () => {
+  runScenario(async () => {
+    const warnings = [];
+    logger.warn = (message) => warnings.push(message);
+    const operation = startTranscription(null, { ...options, maxWordsPerLine: 1 });
+    await operation.started;
+    writeSrt("1\n00:00:00,000 --> 00:00:04,000\nkata–sambung lagi");
+    writeClock();
+    fs.unlinkSync(audioPath);
+    proc.emit("close", 0);
+
+    const result = await operation.pending;
+    assert.ok(warnings.some((message) => /^Speech tail check skipped: .*ENOENT/.test(message)), warnings.join("\n"));
+    assert.equal(result.srtContent, [
+      "1\n00:00:00,000 --> 00:00:02,000\nkata\nsambung",
+      "2\n00:00:02,000 --> 00:00:04,000\nlagi",
+    ].join("\n\n"));
+    assert.equal(fs.readFileSync(result.srtPath, "utf8"), result.srtContent);
+  });
+});
+
 test("transcription normalizes before manual word wrapping and preserves Auto formatting", () => {
   runScenario(async () => {
     const whisperOutput = "1\n00:00:00,000 --> 00:00:04,000\nkata–sambung lagi";
