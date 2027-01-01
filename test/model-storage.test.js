@@ -397,6 +397,25 @@ test("one Whisper pass aligns both layouts to speech early and late, with bounde
   });
 });
 
+test("Whisper without word JSON preserves the VAD gap in both layouts", () => {
+  runScenario(async () => {
+    const { captionWindows } = require(path.join(libDir, "srt"));
+    for (const maxWordsPerLine of [0, 3]) {
+      const operation = startTranscription(null, { ...options, maxWordsPerLine });
+      await operation.started;
+      proc.stderr.write("vad_segment_info: orig_start: 0, orig_end: 1, vad_start: 0, vad_end: 1\n");
+      proc.stderr.write("vad_segment_info: orig_start: 3, orig_end: 5, vad_start: 1, vad_end: 3\n");
+      writeSrt("1\n00:00:00,000 --> 00:00:01,000\nkarena sistem\n\n" +
+        "2\n00:00:01,000 --> 00:00:05,000\nslot sangat terbatas");
+      proc.emit("close", 0);
+      const result = await operation.pending;
+      assert.deepEqual(captionWindows(result.srtContent), [{ start: 0, end: 1 }, { start: 3, end: 5 }]);
+      assert.deepEqual(result.srtContent.split("\n\n").map((block) => block.split("\n").slice(2).join(" ")),
+        ["karena sistem", "slot sangat terbatas"]);
+    }
+  });
+});
+
 test("unreadable WAV during speech tail analysis preserves the formatted SRT", () => {
   runScenario(async () => {
     const warnings = [];

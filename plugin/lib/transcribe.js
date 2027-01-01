@@ -583,7 +583,7 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
         srtContent = applyVocabularyRules(srtContent, rules, timings);
         srtContent = formatCaptions(srtContent, {
           maxWordsPerLine, maxLines, formatterOptions, rules, timings,
-          maxSubtitleEndTime: effectiveMaxSubtitleEndTime, timingStats,
+          maxSubtitleEndTime: effectiveMaxSubtitleEndTime, timingStats, clock: whisperOutput.clock,
         });
         logger.debug(`Word timing: ${timingStats.matched} matched, ${timingStats.fallback} fallback (${timingReason})`);
         shouldWriteSrt = true;

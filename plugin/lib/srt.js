@@ -278,7 +278,7 @@ function timedCaptions(words, maxWordsPerLine, maxLines, endMs, signals) {
  * @param {object} [options] - { maxWordsPerLine, timings, maxSubtitleEndTime, timingStats }
  * @returns {string} SRT content
  */
-function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules = [], breakHints, timings, maxSubtitleEndTime, timingStats } = {}) {
+function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules = [], breakHints, timings, maxSubtitleEndTime, timingStats, clock } = {}) {
   const parsed = parseSrtBlocks(srtContent)
     .filter((block) => block.endTime > block.startTime)
     .map((block) => {
@@ -457,6 +457,8 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules =
   }
 
   const rangeEndMs = Math.round((maxSubtitleEndTime ?? Infinity) * 1000);
+  const minCaptionMs = Math.round(MIN_CAPTION_SECONDS * 1000);
+  let speechIndex = 0;
   for (let i = 0; i < captions.length; i++) {
     const caption = captions[i];
     const next = captions[i + 1];
@@ -467,13 +469,22 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules =
     const targetMs = startMs + Math.round(Math.max(MIN_CAPTION_SECONDS, Math.min(6, characters / 17)) * 1000);
     const rangeLimit = Math.min(nextMs, rangeEndMs);
     const extensionLimit = caption.speechEndMs !== undefined ? originalEndMs + 200
-      : Math.max(originalEndMs + 200, startMs + Math.round(MIN_CAPTION_SECONDS * 1000));
+      : Math.max(originalEndMs + 200, startMs + minCaptionMs);
     let endMs = Math.min(rangeLimit, extensionLimit, Math.max(originalEndMs, targetMs));
     if (nextMs > endMs && nextMs - endMs < CHAIN_GAP_SECONDS * 1000 &&
         nextMs <= (caption.speechEndMs !== undefined ? Math.min(rangeLimit, extensionLimit) : rangeLimit)) {
       endMs = nextMs;
     }
-    caption.start = startMs / 1000;
+    let onsetMs = startMs;
+    if (caption.speechEndMs === undefined && clock?.length) {
+      while (speechIndex < clock.length && clock[speechIndex].end <= startMs) speechIndex++;
+      const range = clock[speechIndex];
+      if (range && range.start - startMs >= 500 &&
+          range.start + minCaptionMs <= Math.min(originalEndMs, rangeLimit)) {
+        onsetMs = range.start;
+      }
+    }
+    caption.start = onsetMs / 1000;
     caption.end = endMs / 1000;
   }
 
@@ -677,13 +688,13 @@ function normalizeSrtTextLines(srtContent, formatter = normalizeFormatterOptions
 
 function formatCaptions(srtContent, {
   maxWordsPerLine = 0, maxLines = 2, formatterOptions = {}, rules = [],
-  timings, maxSubtitleEndTime, timingStats,
+  timings, maxSubtitleEndTime, timingStats, clock,
 } = {}) {
   const formatter = normalizeFormatterOptions(formatterOptions);
   const breakHints = maxWordsPerLine > 0 ? new Map() : undefined;
   if (breakHints) srtContent = normalizeSrtTextLines(srtContent, formatter, timings, breakHints);
   srtContent = layoutCaptions(srtContent, {
-    maxWordsPerLine, maxLines, rules, breakHints, timings, maxSubtitleEndTime, timingStats,
+    maxWordsPerLine, maxLines, rules, breakHints, timings, maxSubtitleEndTime, timingStats, clock,
   });
   if (maxSubtitleEndTime > 0) srtContent = trimSrtToMaxEndTime(srtContent, maxSubtitleEndTime);
   return breakHints ? srtContent : normalizeSrtTextLines(srtContent, formatter);

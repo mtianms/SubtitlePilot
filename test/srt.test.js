@@ -45,6 +45,54 @@ test("Shorts preserves natural boundaries before stripping punctuation", () => {
   assert.equal(result.join(""), unspaced.slice(0, -1));
 });
 
+const fallbackText = "slot sangat terbatas";
+const fallbackSrt = cue("karena sistem", "00:00:01,000") +
+  `\n\n2\n00:00:01,000 --> 00:00:05,000\n${fallbackText}`;
+
+function fallbackClock(start, firstEnd = 1000) {
+  return [
+    { start: 0, end: firstEnd, vadStart: 0, vadEnd: firstEnd },
+    { start, end: start + 2000, vadStart: firstEnd, vadEnd: firstEnd + 2000 },
+  ];
+}
+
+for (const maxWordsPerLine of [0, 3]) {
+  test(`fallback onset preserves a VAD gap and text with ${maxWordsPerLine} words per line`, () => {
+    const result = srt.formatCaptions(fallbackSrt, { maxWordsPerLine, clock: fallbackClock(3000) });
+    assert.deepEqual(srt.captionWindows(result), [{ start: 0, end: 1 }, { start: 3, end: 5 }]);
+    assert.deepEqual(captionText(result), ["karena sistem", fallbackText]);
+  });
+
+  test(`word timestamps take precedence over VAD with ${maxWordsPerLine} words per line`, () => {
+    const { timingKey } = require("../plugin/lib/whisper-timing");
+    const timings = new Map([[timingKey(1000, 5000, fallbackText), [
+      { text: "slot", start: 3120, end: 3450 },
+      { text: "sangat", start: 3500, end: 4000 },
+      { text: "terbatas", start: 4100, end: 5000 },
+    ]]]);
+    const result = srt.formatCaptions(fallbackSrt, { maxWordsPerLine, clock: fallbackClock(3000), timings });
+    assert.equal(srt.captionWindows(result)[1].start, 3.12);
+  });
+}
+
+for (const [label, clock, maxSubtitleEndTime, start, end] of [
+  ["missing clock", undefined, undefined, 1, 5],
+  ["empty clock", [], undefined, 1, 5],
+  ["exhausted clock", fallbackClock(3000).slice(0, 1), undefined, 1, 5],
+  ["active speech", fallbackClock(3000, 1100), undefined, 1, 5],
+  ["speech at cue end", fallbackClock(5000), undefined, 1, 5],
+  ["speech after cue end", fallbackClock(5100), undefined, 1, 5],
+  ["499 ms gap", fallbackClock(1499), undefined, 1, 5],
+  ["500 ms gap", fallbackClock(1500), undefined, 1.5, 5],
+  ["832 ms before export limit", fallbackClock(3000), 3.832, 1, 3.832],
+  ["833 ms before export limit", fallbackClock(3000), 3.833, 3, 3.833],
+]) {
+  test(`fallback onset respects ${label}`, () => {
+    const result = srt.formatCaptions(fallbackSrt, { clock, maxSubtitleEndTime });
+    assert.deepEqual(srt.captionWindows(result), [{ start: 0, end: 1 }, { start, end }]);
+  });
+}
+
 test("Smart splits at a medium pause only when eligible, and always at 500 ms", () => {
   const { timingKey } = require("../plugin/lib/whisper-timing");
   const text = "one two three four";
