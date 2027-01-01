@@ -16,11 +16,13 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function element() {
+function element(tag = "div") {
   const classes = new Set();
   const listeners = new Map();
   let text = "";
   return {
+    tagName: tag.toUpperCase(),
+    get parentElement() { return this.parent; },
     disabled: false,
     dataset: {},
     style: {},
@@ -57,6 +59,10 @@ function element() {
     },
     focus() { this.focused = true; },
     appendChild(child) { child.parent = this; this.children.push(child); },
+    remove() {
+      this.parent.children.splice(this.parent.children.indexOf(this), 1);
+      this.parent = null;
+    },
     replaceWith(next) {
       if (!this.parent) return;
       next.parent = this.parent;
@@ -69,7 +75,7 @@ function element() {
   };
 }
 
-function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callback("OK")) {
+function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callback("OK"), appSkinInfo) {
   let now = 0;
   let nextTimer = 0;
   const timers = new Map();
@@ -97,6 +103,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     },
     CSInterface: class {
       getSystemPath() { return path.resolve(__dirname, "../plugin"); }
+      getHostEnvironment() { return { appSkinInfo }; }
       evalScript(script, callback) { evalScript(script, callback); }
     },
     SystemPath: { EXTENSION: "extension" },
@@ -108,17 +115,26 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     document: {
       readyState: "loading",
       documentElement: element(),
+      body: element(),
       addEventListener() {},
+      querySelectorAll: () => [],
       getElementById(id) {
         if (id === "device-selector") return null;
-        if (!nodes.has(id)) nodes.set(id, element());
+        if (!nodes.has(id)) {
+          const node = element(id === "model-selected" ? "button" : "div");
+          node.focus = () => {
+            node.focused = true;
+            this.activeElement = node;
+          };
+          nodes.set(id, node);
+        }
         return nodes.get(id);
       },
       createElement: element,
-      createDocumentFragment: element,
+      createDocumentFragment: () => element(),
       createTextNode: (text) => ({ textContent: text }),
     },
-    window: { addEventListener() {}, scrollBy() {} },
+    window: { addEventListener() {}, scrollBy() {}, innerHeight: 400 },
     setTimeout(fn, delay) {
       const id = ++nextTimer;
       timers.set(id, { fn, at: now + delay });
@@ -129,9 +145,10 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
   // Expose the existing closure for tests without adding a production test API.
   const end = source.lastIndexOf("})();");
   const exposed = `globalThis.panel = {
-    state, elements, startTranscription, cancelTranscription, handleExportResult,
+    state, elements, startTranscription, cancelTranscription, handleExportResult, applyHostTheme,
     exportSequenceAudio, deleteIndividualModel, deleteModelsCache, handleTranscriptionComplete,
-    initDropdownKeyboard, initDropdownSearch, loadSettings, initEventListeners,
+    initDropdownKeyboard, initDropdownSearch, initModelDropdown, updateModelDropdownIcons,
+    loadSettings, initEventListeners,
     changeModelsDir, describeRange, showNotice, clearNotice,
     renderSequenceInfo, refreshSequenceInfo,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
@@ -331,30 +348,26 @@ test("subtitle length presets and manual edits survive settings reloads", () => 
   assert.equal(node("format-summary").textContent, "Short · 3 words/line · 1 line");
   assert.deepEqual(saved, [{
     maxWordsPerLine: 3, maxLines: 1,
-    formatterOptions: { removePunctuation: true, trimWhitespace: true, capitalizeSentences: false, removeCapitalization: false },
   }]);
   panel.elements.formatterRemovePunctuationToggle.checked = false;
   panel.elements.formatterRemovePunctuationToggle.dispatchEvent({ type: "change" });
   assert.deepEqual(Object.keys(saved[1]), ["formatterOptions"]);
-  assert.equal(node("subtitle-length-short").checked, false);
-  assert.equal(node("subtitle-length-custom").textContent, "· Custom");
-  assert.equal(node("format-summary").textContent, "Custom · 3 words/line · 1 line");
+  assert.equal(node("subtitle-length-short").checked, true);
   panel = createPanel();
-  assert.equal(node("max-lines").value, "1");
-  assert.equal(node("subtitle-length-custom").textContent, "· Custom");
-  assert.equal(node("format-summary").textContent, "Custom · 3 words/line · 1 line");
+  assert.equal(node("subtitle-length-short").checked, true);
+  assert.equal(panel.elements.formatterRemovePunctuationToggle.checked, false);
   assert.equal(saved.length, 2);
 
-  for (const [preset, words, capitalize, summary] of [
-    ["auto", 0, false, "Auto · 2 lines"],
-    ["medium", 7, true, "Medium · 7 words/line · 2 lines"],
-    ["long", 8, true, "Long · 8 words/line · 2 lines"],
+  for (const [preset, words, summary] of [
+    ["auto", 0, "Auto · 2 lines"],
+    ["medium", 7, "Medium · 7 words/line · 2 lines"],
+    ["long", 8, "Long · 8 words/line · 2 lines"],
   ]) {
     select(`subtitle-length-${preset}`);
     assert.equal(settings.maxWordsPerLine, words);
     assert.equal(settings.maxLines, 2);
-    assert.equal(settings.formatterOptions.capitalizeSentences, capitalize);
-    assert.equal(settings.formatterOptions.removePunctuation, !capitalize);
+    assert.deepEqual(saved.at(-1), { maxWordsPerLine: words, maxLines: 2 });
+    assert.equal(settings.formatterOptions.removePunctuation, false);
     assert.equal(node("subtitle-length-custom").textContent, "");
     assert.equal(node("format-summary").textContent, summary);
   }
@@ -373,8 +386,8 @@ test("subtitle length presets and manual edits survive settings reloads", () => 
   assert.equal(node("format-summary").textContent, "Custom · 8 words/line · 1 line");
   assert.equal(saved.length, 7);
   select("subtitle-length-medium");
-  assert.equal(node("sentence-start").value, "capitalize");
-  assert.equal(settings.formatterOptions.removeCapitalization, false);
+  assert.equal(node("sentence-start").value, "lowercase");
+  assert.equal(settings.formatterOptions.removeCapitalization, true);
   assert.equal(node("format-summary").textContent, "Medium · 7 words/line · 2 lines");
 });
 
@@ -404,7 +417,7 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
   slider.dispatchEvent({ type: "input" });
   assert.equal(readout.textContent, "Auto");
   assert.equal(slider.attributes["aria-valuetext"], "Auto");
-  assert.equal(panel.elements.formatSummary.textContent, "Custom · Auto words/line · 2 lines");
+  assert.equal(panel.elements.formatSummary.textContent, "Auto · 2 lines");
   assert.equal(saved.length, 0);
   slider.dispatchEvent({ type: "change" });
   assert.equal(saved.length, 1);
@@ -413,7 +426,7 @@ test("Words/line loads the saved value and immediately persists Auto", () => {
 
   panel.elements.sentenceStartSelect.value = "lowercase";
   panel.elements.sentenceStartSelect.dispatchEvent({ type: "change" });
-  assert.equal(panel.elements.formatSummary.textContent, "Custom · Auto words/line · 2 lines");
+  assert.equal(panel.elements.formatSummary.textContent, "Auto · 2 lines");
 
   panel.elements.vocabularyInput.value = " ";
   panel.elements.vocabularyInput.dispatchEvent({ type: "input" });
@@ -1338,7 +1351,9 @@ test("a corrupt model failure blocks transcription and offers a fresh model down
     async transcribe() { throw new Error("Model base is not downloaded (invalid or corrupt model file)"); },
     getDownloadedModels: () => [{ key: "base", sizeMB: 142 }],
   });
-  const option = element();
+  const row = element();
+  const option = element("button");
+  row.appendChild(option);
   option.dataset = { value: "base" };
   option.querySelector = () => ({ textContent: "Base" });
   panel.elements.modelOptions.querySelectorAll = () => [option];
@@ -1348,43 +1363,150 @@ test("a corrupt model failure blocks transcription and offers a fresh model down
   assert.equal(panel.elements.serverStatusText.textContent, "Model required");
   assert.equal(panel.elements.transcribeBtn.dataset.action, "download");
   assert.equal(panel.state.currentJobId, null);
-  const download = option.children.find((child) => child.className === "option-btn download");
+  const download = row.children.find((child) => child.className === "option-btn download");
   assert.ok(download, "selected corrupt model offers a fresh download");
   assert.equal(download.type, "button");
   assert.equal(typeof download.onclick, "function");
+  assert.equal(download.attributes["aria-label"], "Download Base model");
+  assert.equal(option.contains(download), false);
 });
 
-test("nested Download buttons retain native Enter/Space activation and option navigation", () => {
+test("Premiere brightness keeps host backgrounds only when muted text stays legible", () => {
+  for (const [gray, light, background] of [
+    [0x1e, false, "#1e1e1e"],
+    [0x77, false, "#1e1e1e"],
+    [0x88, true, "#fafafa"],
+    [0xfa, true, "#fafafa"],
+    [0x10, false, "#101010"],
+    [undefined, false, undefined],
+  ]) {
+    const skin = gray === undefined ? {} : {
+      panelBackgroundColor: { color: { red: gray, green: gray, blue: gray } },
+    };
+    const panel = loadPanel({}, undefined, skin);
+    const { documentElement, body } = panel.document;
+    documentElement.style.setProperty = (key, value) => { documentElement.style[key] = value; };
+    panel.applyHostTheme();
+    assert.equal(body.classList.contains("light-theme"), light);
+    assert.equal(documentElement.style["--bg-color"], background);
+    assert.equal(documentElement.style["--bg-solid"], background);
+  }
+});
+
+test("dropdowns position within the viewport and close only on outside focus", () => {
   const panel = loadPanel();
   const dropdown = element();
   const selected = element();
+  const popup = element();
+  dropdown.appendChild(selected);
+  dropdown.appendChild(popup);
+  dropdown.querySelector = (selector) => selector === ".dropdown-options" ? popup : null;
+  panel.elements.transcribeView.getBoundingClientRect = () => ({ top: 30, bottom: 360 });
+  let top = 40;
+  selected.getBoundingClientRect = () => ({ top, bottom: top + 34, left: 10, width: 260 });
+  panel.initDropdownKeyboard(dropdown, selected, popup, () => {});
+  const open = () => selected.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
+  open();
+  assert.equal(popup.style.top, "78px");
+  assert.equal(popup.style.maxHeight, "240px");
+  for (const relatedTarget of [popup, null]) {
+    dropdown.dispatchEvent({ type: "focusout", relatedTarget });
+    assert.equal(selected.attributes["aria-expanded"], "true");
+  }
+  const next = element();
+  dropdown.dispatchEvent({ type: "focusout", relatedTarget: next });
+  assert.equal(selected.attributes["aria-expanded"], "false");
+  assert.equal(selected.focused, undefined);
+  top = 320;
+  dropdown.classList.add("simple");
+  open();
+  assert.equal(popup.style.top, "auto");
+  assert.equal(popup.style.bottom, "84px");
+  assert.equal(popup.style.maxHeight, "220px");
+});
+
+test("native model buttons retain Enter/Space activation and option navigation", () => {
+  const panel = loadPanel();
+  const selected = element("button");
   const options = element();
-  const first = element();
-  const second = element();
-  const button = element();
-  button.closest = (selector) => selector === "button" ? button : null;
-  const icon = { closest: button.closest };
+  const first = element("button");
+  const second = element("button");
   options.querySelectorAll = () => [first, second];
   let selections = 0;
-  panel.initDropdownKeyboard(dropdown, selected, options, () => { selections++; });
-  for (const target of [button, icon]) {
+  panel.initDropdownKeyboard(element(), selected, options, () => { selections++; });
+  for (const button of [selected, first]) {
     for (const key of ["Enter", " "]) {
-      let prevented = false;
-      first.dispatchEvent({
-        type: "keydown", key, target,
-        preventDefault() { prevented = true; },
+      button.dispatchEvent({
+        type: "keydown", key,
+        preventDefault() { assert.fail(`${key} must produce a single native click`); },
       });
-      assert.equal(prevented, false, `${key} must pass through for the native button click`);
       assert.equal(selections, 0);
     }
   }
-  let prevented = false;
-  first.dispatchEvent({
-    type: "keydown", key: "ArrowDown", target: button,
-    preventDefault() { prevented = true; },
-  });
-  assert.equal(prevented, true);
+  first.dispatchEvent({ type: "keydown", key: "ArrowDown", preventDefault() {} });
   assert.equal(second.focused, true);
-  first.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
-  assert.equal(selections, 1, "the option itself remains keyboard selectable");
 });
+
+for (const result of ["success", "failure", "focus moved"]) {
+  test(`row download keeps Base selected and handles focus after ${result}`, async () => {
+    const pending = deferred();
+    const requested = [];
+    const downloaded = [{ key: "base", sizeMB: 142 }];
+    const panel = loadPanel({
+      getDownloadedModels: () => downloaded,
+      downloadModel(key) { requested.push(key); return pending.promise; },
+    });
+    const { modelOptions, modelSelect, modelSelected, modelDropdown, cancelBtn } = panel.elements;
+    const rows = ["Tiny", "Base"].map((name) => {
+      const row = element();
+      const option = element("button");
+      option.dataset.value = name.toLowerCase();
+      option.querySelector = () => ({ textContent: name });
+      option.querySelectorAll = () => option.children.filter((child) => child.classList.contains("option-status"));
+      row.querySelectorAll = () => row.children.filter((child) => child.classList.contains("option-btn"));
+      row.appendChild(option);
+      return row;
+    });
+    const [tiny, base] = rows.map((row) => row.children[0]);
+    modelOptions.querySelectorAll = () => [tiny, base];
+    modelSelect.value = panel.state.selectedModel = "base";
+    panel.initModelDropdown();
+    panel.updateModelDropdownIcons();
+    const button = rows[0].children[1];
+
+    modelDropdown.classList.add("open");
+    modelSelected.setAttribute("aria-expanded", "true");
+    let escaped = false;
+    modelOptions.dispatchEvent({
+      type: "keydown", key: "Escape", target: button,
+      preventDefault() { escaped = true; }, stopPropagation() {},
+    });
+    assert.equal(escaped, true);
+    assert.equal(modelSelected.attributes["aria-expanded"], "false");
+    assert.equal(panel.document.activeElement, modelSelected);
+
+    modelDropdown.classList.add("open");
+    const job = button.onclick({ stopPropagation() {} });
+    assert.deepEqual(requested, ["tiny"]);
+    assert.equal(panel.state.downloadingModel, "tiny");
+    assert.equal(cancelBtn.classList.contains("hidden"), false);
+    assert.equal(panel.document.activeElement, cancelBtn);
+    if (result === "focus moved") panel.elements.settingsBtn.focus();
+    if (result === "failure") pending.reject(new Error("offline"));
+    else {
+      downloaded.push({ key: "tiny", sizeMB: 75 });
+      pending.resolve();
+    }
+    await job;
+    assert.equal(modelSelect.value, "base");
+    assert.equal(panel.state.selectedModel, "base");
+    assert.equal(base.attributes["aria-pressed"], "true");
+    assert.equal(tiny.attributes["aria-pressed"], "false");
+    assert.equal(panel.state.modelReady, true);
+    assert.equal(panel.state.downloadingModel, null);
+    assert.equal(cancelBtn.classList.contains("hidden"), true);
+    assert.equal(panel.document.activeElement, result === "focus moved" ? panel.elements.settingsBtn : modelSelected);
+    assert.equal(rows[0].children.length, 2);
+    assert.equal(rows[0].children[1].className, `option-btn ${result === "failure" ? "download" : "downloaded"}`);
+  });
+}

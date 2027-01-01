@@ -48,7 +48,7 @@ Because the ZXP already includes the Whisper runtime, you do not need to run `se
 | --- | --- |
 | Caption just one part of the sequence | Set In and Out points in Premiere, then turn on **Use In/Out**. Leave it off to caption the whole sequence. |
 | Set the spoken language yourself | Change **Language** from **Auto Detect** to the language spoken in the clip. |
-| Change how the captions read | Open **Subtitle Format**. Leave **Words/line** on **Auto** for automatic wrapping, or choose a word limit. You can also adjust punctuation and sentence capitalization. |
+| Change how the captions read | Open **Subtitle format**. Leave **Words/line** on **Auto** for automatic wrapping, or choose a word limit. You can also adjust punctuation and sentence capitalization. |
 | Keep names and jargon consistent | Enter preferred spellings in **Vocabulary**, one per line or separated by commas (400 characters total). `After Effects` guides Whisper and corrects variants like `after-effects` offline. To fix a different phrase, add a rule on its own line: `after effect => After Effects`. |
 | Keep a separate subtitle file | Check **Keep SRT file** before you start. |
 
@@ -81,7 +81,7 @@ Base is the default and handles most editing work. Switch to Small if Base misse
 
 Clicking **Download** fetches the model from Hugging Face; the panel never downloads models in the background. Once a model finishes downloading, you can transcribe offline.
 
-Models live in `%APPDATA%\SubtitlePilot\models` by default. To free disk space, click the gear icon and open **Storage Management**. To move downloaded models to another drive, open **Settings → Models Location → Change Location…**. If that drive is disconnected when the panel opens, SubtitlePilot warns you and uses the default folder.
+Models live in `%APPDATA%\SubtitlePilot\models` by default. To free disk space, click the gear icon and go to **Model storage**. To move downloaded models to another drive, go to **Settings → Model storage → Models Location → Change Location…**. If that drive is disconnected when the panel opens, SubtitlePilot warns you and uses the default folder.
 
 ## Troubleshooting
 
@@ -94,7 +94,7 @@ Models live in `%APPDATA%\SubtitlePilot\models` by default. To free disk space, 
 | The model won’t download | Check your connection and choose **Download** again. Interrupted downloads can resume; **Cancel** discards the partial file. |
 | The GPU isn’t detected | Update your NVIDIA driver or select CPU under **Settings → Manual Device Selection**. If the GPU runs out of memory, SubtitlePilot tries once more on the CPU. |
 | **Model storage is busy** | Wait for the download, transcription, or model operation in another panel to finish, then try again. |
-| The panel reports an error you can’t identify | Open **Settings → Diagnostics** to check the installation, or use **Copy Log** under **System Logs** to copy the visible entries. Review them for local paths before sharing. |
+| The panel reports an error you can’t identify | Go to **Settings → Diagnostics** to check the installation, or use **Copy log** under **System logs** to copy the visible entries. Review them for local paths before sharing. |
 
 > [!WARNING]
 > If Premiere stops importing all media after a transcription, do not start another run. Save your project if you can, restart Premiere, and try importing a file without SubtitlePilot. Timing out in the panel does not stop an ExtendScript job still running inside Premiere.

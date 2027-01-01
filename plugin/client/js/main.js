@@ -485,10 +485,10 @@
   }
 
   const CONTENT_PRESETS = {
-    auto: [0, 2, true, false, "Auto"],
-    short: [3, 1, true, false, "Short"],
-    medium: [7, 2, false, true, "Medium"],
-    long: [8, 2, false, true, "Long"],
+    auto: [0, 2, "Auto"],
+    short: [3, 1, "Short"],
+    medium: [7, 2, "Medium"],
+    long: [8, 2, "Long"],
   };
   const contentPresets = Object.entries(CONTENT_PRESETS).map(([name, options]) =>
     [document.getElementById(`subtitle-length-${name}`), options]);
@@ -540,12 +540,11 @@
   }
 
   function renderFormatSummary() {
-    const { maxWordsPerLine: words, maxLines, formatterOptions } = getLayoutOptionsFromUI();
-    const { removePunctuation, capitalizeSentences, removeCapitalization } = formatterOptions;
+    const words = Number(elements.maxWordsPerLineSlider.value);
+    const maxLines = Number(elements.maxLinesSelect.value);
     let preset = "Custom";
-    for (const [control, [presetWords, presetLines, punctuation, capitalize, label]] of contentPresets) {
-      control.checked = words === presetWords && maxLines === presetLines &&
-        removePunctuation === punctuation && capitalizeSentences === capitalize && !removeCapitalization;
+    for (const [control, [presetWords, presetLines, label]] of contentPresets) {
+      control.checked = words === presetWords && maxLines === presetLines;
       if (control.checked) preset = label;
     }
     document.getElementById("subtitle-length-custom").textContent = preset === "Custom" ? "· Custom" : "";
@@ -663,9 +662,33 @@
   // Direct API Calls (No Server)
   // ========================================================================
 
+  function positionDropdown(dropdownEl, selectedEl) {
+    const popup = dropdownEl.querySelector(".dropdown-options");
+    const trigger = selectedEl.getBoundingClientRect();
+    const view = elements.transcribeView.getBoundingClientRect();
+    const height = window.innerHeight;
+    if (trigger.bottom <= view.top || trigger.top >= view.bottom) {
+      setDropdownOpen(dropdownEl, selectedEl, false);
+      return;
+    }
+
+    const below = height - trigger.bottom - 12;
+    const above = trigger.top - 12;
+    const limit = dropdownEl.classList.contains("simple") ? 220 : 240;
+    const down = below >= limit || below >= above;
+    Object.assign(popup.style, {
+      left: `${trigger.left}px`,
+      width: `${trigger.width}px`,
+      top: down ? `${trigger.bottom + 4}px` : "auto",
+      bottom: down ? "auto" : `${height - trigger.top + 4}px`,
+      maxHeight: `${Math.max(0, Math.min(limit, down ? below : above))}px`,
+    });
+  }
+
   function setDropdownOpen(dropdownEl, selectedEl, open) {
-    dropdownEl.classList.toggle("open", open);
+    if (dropdownEl.classList.contains("open") !== open) dropdownEl.classList.toggle("open", open);
     selectedEl.setAttribute("aria-expanded", String(open));
+    if (open) positionDropdown(dropdownEl, selectedEl);
   }
 
   function closeOtherDropdowns(activeDropdown) {
@@ -688,6 +711,15 @@
   }
 
   function initDropdownKeyboard(dropdownEl, selectedEl, optionsEl, selectOption) {
+    function closeOnOutsideFocus(event) {
+      const target = event.type === "focusout" ? event.relatedTarget : event.target;
+      if (target && dropdownEl.classList.contains("open") && !dropdownEl.contains(target)) {
+        setDropdownOpen(dropdownEl, selectedEl, false);
+      }
+    }
+    dropdownEl.addEventListener("focusout", closeOnOutsideFocus);
+    document.addEventListener("focusin", closeOnOutsideFocus);
+
     const getVisibleOptions = () =>
       Array.from(optionsEl.querySelectorAll(".dropdown-option")).filter(
         (option) => option.style.display !== "none",
@@ -697,6 +729,7 @@
       if (dropdownEl.classList.contains("disabled")) return;
 
       if (event.key === "Enter" || event.key === " ") {
+        if (selectedEl.tagName === "BUTTON") return;
         event.preventDefault();
         closeOtherDropdowns(dropdownEl);
         setDropdownOpen(
@@ -723,12 +756,6 @@
 
     optionsEl.querySelectorAll(".dropdown-option").forEach((option) => {
       option.addEventListener("keydown", (event) => {
-        if (
-          (event.key === "Enter" || event.key === " ") &&
-          event.target !== option &&
-          event.target.closest("button")
-        ) return;
-
         const options = getVisibleOptions();
         const index = options.indexOf(option);
         if (index < 0) return;
@@ -743,6 +770,7 @@
           event.preventDefault();
           options[event.key === "Home" ? 0 : options.length - 1]?.focus();
         } else if (event.key === "Enter" || event.key === " ") {
+          if (option.tagName === "BUTTON") return;
           event.preventDefault();
           selectOption(option);
         } else if (event.key === "Escape") {
@@ -755,31 +783,15 @@
     });
   }
 
-  /**
-   * Updates the model dropdown UI to reflect the currently selected model.
-   * Toggles the 'selected' class on dropdown options based on modelSelect value.
-   *
-   * @returns {void}
-   */
   function updateModelDropdown() {
     if (!elements.modelOptions) return;
 
-    try {
-      const currentValue = elements.modelSelect.value;
-      const options =
-        elements.modelOptions.querySelectorAll(".dropdown-option");
-      options.forEach((opt) => {
-        const modelName = opt.dataset.value;
-        // Mark selected
-        opt.classList.toggle("selected", modelName === currentValue);
-      });
-      syncDropdownOptions(
-        options,
-        Array.from(options).find((opt) => opt.dataset.value === currentValue),
-      );
-    } catch (e) {
-      // Ignore errors
-    }
+    const currentValue = elements.modelSelect.value;
+    elements.modelOptions.querySelectorAll(".dropdown-option").forEach((option) => {
+      const selected = option.dataset.value === currentValue;
+      option.classList.toggle("selected", selected);
+      option.setAttribute("aria-pressed", String(selected));
+    });
   }
 
   /**
@@ -798,10 +810,7 @@
 
     const options = elements.modelOptions.querySelectorAll(".dropdown-option");
 
-    syncDropdownOptions(
-      options,
-      Array.from(options).find((opt) => opt.classList.contains("selected")),
-    );
+    updateModelDropdown();
 
     const selectModel = (opt) => {
       const value = opt.dataset.value;
@@ -822,11 +831,7 @@
       elements.modelSelected.querySelector(".selected-size").textContent =
         size;
 
-      // Update selection state
-      options.forEach((o) => {
-        o.classList.toggle("selected", o === opt);
-        o.setAttribute("aria-selected", String(o === opt));
-      });
+      updateModelDropdown();
 
       setDropdownOpen(elements.modelDropdown, elements.modelSelected, false);
       elements.modelSelected.focus();
@@ -865,6 +870,15 @@
       elements.modelOptions,
       selectModel,
     );
+    elements.modelOptions.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" ||
+          !event.target.classList.contains("download") ||
+          !event.target.classList.contains("option-btn")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDropdownOpen(elements.modelDropdown, elements.modelSelected, false);
+      elements.modelSelected.focus();
+    });
   }
 
   /**
@@ -1187,7 +1201,8 @@
         if (!noResultsEl) {
           noResultsEl = document.createElement("div");
           noResultsEl.className = "dropdown-no-results";
-          noResultsEl.textContent = "No results found";
+          noResultsEl.setAttribute("role", "status");
+          noResultsEl.textContent = "No matching languages. Try another name.";
           optionsContainer.appendChild(noResultsEl);
         }
         noResultsEl.style.display = "";
@@ -1394,6 +1409,7 @@
       });
     }
 
+    if (elements.modelSelected) elements.modelSelected.disabled = disabled;
     [elements.modelDropdown, elements.languageDropdown].forEach((dropdown) => {
       if (!dropdown) return;
       dropdown.classList.toggle("disabled", disabled);
@@ -1570,7 +1586,7 @@
       return;
     }
     if (!state.modelReady) {
-      log("Download the selected model from the model dropdown first.", "warning");
+      log("Download the selected model first.", "warning");
       return;
     }
     const prompt = elements.vocabularyInput.value || "";
@@ -2663,9 +2679,13 @@
   function getModalFocusable(modal) {
     return Array.from(
       modal.querySelectorAll(
-        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        'button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])',
       ),
-    ).filter((element) => !element.closest(".hidden"));
+    ).filter((element) => {
+      if (element.closest(".hidden")) return false;
+      const closed = element.closest("details:not([open])");
+      return !closed || element === closed.querySelector("summary");
+    });
   }
 
   function trapModalFocus(modal, event) {
@@ -2951,11 +2971,12 @@
         btn.className = "model-delete-btn";
         btn.dataset.modelKey = model.key;
         btn.title = `Delete ${model.name} model`;
+        btn.setAttribute("aria-label", btn.title);
         btn.disabled = state.controlsDisabled || state.operationInProgress;
 
         const img = document.createElement("img");
         img.src = "assets/trash.svg";
-        img.alt = "Delete";
+        img.alt = "";
         img.className = "delete-icon";
 
         btn.appendChild(img);
@@ -3035,8 +3056,8 @@
   }
 
   const ICONS = {
-    check: '<img src="assets/check.svg" class="icon-svg" alt="Check">',
-    download: '<img src="assets/download.svg" class="icon-svg" alt="Download">',
+    check: '<img src="assets/check.svg" class="icon-svg" alt="">',
+    download: '<img src="assets/download.svg" class="icon-svg" alt="">',
   };
 
   // Cache model UI signatures to avoid unnecessary DOM rebuilds.
@@ -3089,7 +3110,7 @@
   /**
    * Download a specific model manually. The footer Cancel button cancels it (see cancelTranscription).
    */
-  async function downloadSpecificModel(modelKey) {
+  async function downloadSpecificModel(modelKey, fromRow = false) {
     if (state.operationInProgress || state.controlsDisabled || state.downloadingModel) return;
     const label = getModelLabel(modelKey);
 
@@ -3124,9 +3145,11 @@
         showNotice(`${label} model download failed: ${error.message}`, "error");
       }
     } finally {
+      const restoreFocus = fromRow && document.activeElement === elements.cancelBtn;
       state.downloadingModel = null;
       setButtonState("ready");
       refreshModelUIs(true);
+      if (restoreFocus) elements.modelSelected.focus();
     }
   }
 
@@ -3159,11 +3182,9 @@
         const name = option.querySelector(".option-name")?.textContent || value;
         const downloaded = downloadedKeys.has(value);
 
-        option
-          .querySelectorAll(".option-btn, .option-status")
-          .forEach((el) => el.remove());
-
-        // Screen readers get the download state as option text; the icon is a mouse shortcut.
+        const row = option.parentElement;
+        option.querySelectorAll(".option-status").forEach((el) => el.remove());
+        row.querySelectorAll(".option-btn").forEach((el) => el.remove());
         const status = document.createElement("span");
         status.className = "option-status sr-only";
         status.textContent = downloaded ? ", downloaded" : ", not downloaded";
@@ -3175,21 +3196,22 @@
           indicator.innerHTML = ICONS.check;
           indicator.title = "Downloaded";
           indicator.setAttribute("aria-hidden", "true");
-          option.appendChild(indicator);
+          row.appendChild(indicator);
         } else {
-          // Keyboard users download through the panel notice, so keep the listbox free of nested tab stops.
           const downloadBtn = document.createElement("button");
           downloadBtn.type = "button";
           downloadBtn.className = "option-btn download";
           downloadBtn.innerHTML = ICONS.download;
           downloadBtn.title = `Download ${name} model`;
-          downloadBtn.tabIndex = -1;
-          downloadBtn.setAttribute("aria-hidden", "true");
-          downloadBtn.onclick = (e) => {
-            e.stopPropagation();
-            downloadSpecificModel(value);
+          downloadBtn.setAttribute("aria-label", downloadBtn.title);
+          downloadBtn.onclick = () => {
+            const download = downloadSpecificModel(value, true);
+            if (state.downloadingModel === value && !elements.cancelBtn.classList.contains("hidden")) {
+              elements.cancelBtn.focus();
+            }
+            return download;
           };
-          option.appendChild(downloadBtn);
+          row.appendChild(downloadBtn);
         }
       });
     } catch (error) {
@@ -3380,6 +3402,7 @@
     elements.settingsBtn.addEventListener("click", openSettings);
     elements.statusBtn.addEventListener("click", () => {
       openSettings();
+      document.getElementById("diagnostics-heading").focus();
       runDiagnostics();
     });
     elements.closeModalBtn.addEventListener("click", closeSettings);
@@ -3451,14 +3474,13 @@
       });
     });
 
-    for (const [control, [words, lines, removePunctuation, capitalizeSentences]] of contentPresets) {
+    for (const [control, [words, lines]] of contentPresets) {
       control.addEventListener("change", () => {
         if (!control.checked) return;
         setMaxWordsPerLineUI(words);
         setMaxLinesUI(lines);
-        applyFormatterOptionsToUI({ removePunctuation, capitalizeSentences, removeCapitalization: false });
         renderFormatSummary();
-        saveSettingsPatch(getLayoutOptionsFromUI());
+        saveSettingsPatch({ maxWordsPerLine: words, maxLines: lines });
       });
     }
     elements.maxLinesSelect.addEventListener("change", () => {
@@ -3531,7 +3553,15 @@
     document.documentElement.addEventListener("mouseenter", refreshSequenceInfo);
     setTimeout(pollSequenceInfo, 1000);
 
+    const repositionDropdowns = () => {
+      document.querySelectorAll(".custom-dropdown.open").forEach((dropdown) => {
+        positionDropdown(dropdown, dropdown.querySelector(".dropdown-selected"));
+      });
+    };
+    window.addEventListener("resize", repositionDropdowns);
+    elements.transcribeView.addEventListener("scroll", repositionDropdowns);
     elements.transcribeView.addEventListener("focusin", (event) => {
+      if (event.target.closest(".dropdown-options")) return;
       const view = elements.transcribeView;
       const bounds = view.getBoundingClientRect();
       const rect = (event.target.closest("label") || event.target).getBoundingClientRect();
@@ -3546,6 +3576,10 @@
       } catch (error) {
         console.debug("[SubtitlePilot] Cleanup on unload failed", error);
       }
+    });
+    const systemLogs = document.getElementById("system-logs");
+    systemLogs.addEventListener("toggle", () => {
+      if (systemLogs.open) elements.logContainer.scrollTop = elements.logContainer.scrollHeight;
     });
     elements.clearLogBtn.addEventListener("click", clearLog);
     elements.copyLogBtn.addEventListener("click", copyLog);
@@ -3713,7 +3747,7 @@
       log("Settings were not saved. Check write access and settings.json.lock in the data folder before retrying.", "error");
     } catch (e) {
       logVerbose("Failed to save setting: " + e.message);
-      log("Settings were not saved. See System Logs for details.", "error");
+      log("Settings were not saved. See System logs for details.", "error");
     }
     const message = "Some settings changes could not be saved. They may reset when SubtitlePilot reopens.";
     if (elements.settingsModal.classList.contains("hidden")) {
@@ -3837,6 +3871,14 @@
     }
   }
 
+  function relativeLuminance(red, green, blue) {
+    function linearize(channel) {
+      const v = channel / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    }
+    return 0.2126 * linearize(red) + 0.7152 * linearize(green) + 0.0722 * linearize(blue);
+  }
+
   // Follow Premiere's panel brightness; CEP reports the color and fires ThemeColorChanged.
   function applyHostTheme() {
     let color = null;
@@ -3847,15 +3889,19 @@
       logVerbose(`Theme sync skipped: ${error.message}`);
     }
     if (!color) return;
-    const hex = `#${[color.red, color.green, color.blue]
-      .map((value) => Math.round(value).toString(16).padStart(2, "0"))
-      .join("")}`;
+    const { red, green, blue } = color;
+    const light = 0.299 * red + 0.587 * green + 0.114 * blue > 128;
+    const rgb = [red, green, blue].map(Math.round);
+    const background = relativeLuminance(...rgb);
+    const muted = light ? 0x6b : 0x8c;
+    const text = relativeLuminance(muted, muted, muted);
+    const contrast = light ? (background + 0.05) / (text + 0.05) : (text + 0.05) / (background + 0.05);
+    const hex = contrast >= 4.5
+      ? `#${rgb.map((value) => value.toString(16).padStart(2, "0")).join("")}`
+      : light ? "#fafafa" : "#1e1e1e";
     document.documentElement.style.setProperty("--bg-color", hex);
     document.documentElement.style.setProperty("--bg-solid", hex);
-    document.body.classList.toggle(
-      "light-theme",
-      0.299 * color.red + 0.587 * color.green + 0.114 * color.blue > 128,
-    );
+    document.body.classList.toggle("light-theme", light);
   }
 
   function init() {

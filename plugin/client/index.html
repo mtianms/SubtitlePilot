@@ -1,8 +1,9 @@
 <!doctype html>
-<html>
+<html lang="en">
 
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none';" />
   <title>SubtitlePilot</title>
@@ -47,7 +48,7 @@
           <input type="hidden" id="device-select" value="auto" />
         </div>
 
-        <h3 class="settings-section">Storage Management</h3>
+        <h3 class="settings-section">Model storage</h3>
         <p>Manage downloaded AI models to free up disk space.</p>
 
         <div class="control-group settings-block">
@@ -86,7 +87,7 @@
         <div id="uninstall-status" class="status-message hidden" role="status" aria-live="polite"
           aria-atomic="true"></div>
 
-        <h3 class="settings-section">Diagnostics</h3>
+        <h3 id="diagnostics-heading" class="settings-section" tabindex="-1">Diagnostics</h3>
         <p>Check local setup, models, GPU, and Premiere bridge files.</p>
 
         <div class="control-group settings-block">
@@ -100,29 +101,26 @@
           aria-atomic="true"></div>
         <div id="diagnostics-list" class="diagnostics-list hidden" aria-live="polite"></div>
 
-        <h3 class="settings-section">Advanced</h3>
-
-        <div class="toggle-group settings-block">
-          <label class="toggle-label">
-            <input type="checkbox" id="verbose-logging-toggle" />
-            <span class="toggle-slider"></span>
-            <span class="toggle-text">
-              <strong>Verbose Logging</strong>
-              <small>Show detailed technical logs for debugging</small>
-            </span>
-          </label>
-        </div>
-
-        <div class="log-header">
-          <h3>System Logs</h3>
+        <details id="system-logs" class="settings-section">
+          <summary>System logs</summary>
+          <div class="toggle-group settings-block">
+            <label class="toggle-label">
+              <input type="checkbox" id="verbose-logging-toggle" />
+              <span class="toggle-slider"></span>
+              <span class="toggle-text">
+                <strong>Verbose logging</strong>
+                <small>Show detailed technical logs for debugging</small>
+              </span>
+            </label>
+          </div>
           <div class="log-actions">
-            <button type="button" id="copy-log-btn" class="secondary-btn small-btn">Copy Log</button>
+            <button type="button" id="copy-log-btn" class="secondary-btn small-btn">Copy log</button>
             <button type="button" id="clear-log-btn" class="secondary-btn small-btn">Clear</button>
           </div>
-        </div>
-        <div id="log-container" class="log-container" role="log" aria-live="polite"
-          aria-relevant="additions text" aria-atomic="false"></div>
-        <div id="copy-log-status" class="copy-log-status" role="status"></div>
+          <div id="log-container" class="log-container" role="log" tabindex="0" aria-live="polite"
+            aria-relevant="additions text" aria-atomic="false"></div>
+          <div id="copy-log-status" class="copy-log-status" role="status"></div>
+        </details>
       </div>
     </div>
   </div>
@@ -154,9 +152,9 @@
   </div>
 
   <div id="app-shell" class="app-shell hidden" aria-hidden="true">
-    <div id="app-header" class="header-wrapper">
+    <header id="app-header" class="header-wrapper">
     <div class="header">
-      <h1 class="header-brand">
+      <h1 class="header-brand" aria-label="SubtitlePilot V1.3.0">
         <img src="assets/logo.svg" width="21" height="21" alt="" />
         <span class="header-brand-copy">
           <span>SubtitlePilot</span>
@@ -174,15 +172,16 @@
         </button>
       </div>
     </div>
-    </div>
+    </header>
 
     <!-- Transcribe -->
-    <div id="transcribe-tab" class="main-view">
+    <main id="transcribe-tab" class="main-view">
       <section class="sequence-context control-group" aria-label="Active sequence">
         <h2 id="sequence-name" class="sequence-name">Checking Premiere…</h2>
         <div id="sequence-info" class="sequence-info" aria-live="polite"></div>
         <label class="panel-check">
-          <input type="checkbox" id="use-in-out-toggle" checked />
+          <input type="checkbox" id="use-in-out-toggle" aria-describedby="sequence-info"
+            title="Use the full sequence if no valid In/Out range is set." checked />
           Use In/Out
         </label>
       </section>
@@ -190,71 +189,73 @@
       <div class="control-group">
         <label id="model-label">Model</label>
         <div class="custom-dropdown" id="model-dropdown">
-          <div class="dropdown-selected" id="model-selected" role="button" tabindex="0" aria-haspopup="listbox"
-            aria-expanded="false" aria-disabled="false" aria-controls="model-options"
+          <button type="button" class="dropdown-selected" id="model-selected"
+            aria-expanded="false" aria-controls="model-options"
             aria-labelledby="model-label model-selected-value">
-            <div class="selected-info">
+            <span class="selected-info">
               <span class="selected-name" id="model-selected-value">Base</span>
               <span class="selected-size">(142 MB)</span>
-            </div>
+            </span>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round" class="dropdown-arrow">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
-          </div>
-          <div class="dropdown-options" id="model-options" role="listbox" aria-labelledby="model-label">
-            <div class="dropdown-option" data-value="tiny" data-size="75">
-              <div class="option-content">
-                <div class="option-header">
-                  <span class="option-name">Tiny</span>
-                  <span class="option-size">(75 MB)</span>
-                </div>
-                <div class="option-desc">
-                  Very fast, but accuracy is limited.
-                </div>
-              </div>
+          </button>
+          <div class="dropdown-options" id="model-options" role="group" aria-labelledby="model-label">
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="tiny" data-size="75" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Tiny</span>
+                    <span class="option-size">(75 MB)</span>
+                  </span>
+                  <span class="option-desc">Very fast, but accuracy is limited.</span>
+                </span>
+              </button>
             </div>
-            <div class="dropdown-option" data-value="base" data-size="142">
-              <div class="option-content">
-                <div class="option-header">
-                  <span class="option-name">Base</span>
-                  <span class="option-size">(142 MB)</span>
-                </div>
-                <div class="option-desc">
-                  Good balance between speed and accuracy.
-                </div>
-              </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option selected" data-value="base" data-size="142" aria-pressed="true">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Base</span>
+                    <span class="option-size">(142 MB)</span>
+                  </span>
+                  <span class="option-desc">Good balance between speed and accuracy.</span>
+                </span>
+              </button>
             </div>
-            <div class="dropdown-option" data-value="small" data-size="466">
-              <div class="option-content">
-                <div class="option-header">
-                  <span class="option-name">Small</span>
-                  <span class="option-size">(466 MB)</span>
-                </div>
-                <div class="option-desc">
-                  More accurate, with decent speed.
-                </div>
-              </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="small" data-size="466" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Small</span>
+                    <span class="option-size">(466 MB)</span>
+                  </span>
+                  <span class="option-desc">More accurate, with decent speed.</span>
+                </span>
+              </button>
             </div>
-            <div class="dropdown-option" data-value="medium" data-size="1500">
-              <div class="option-content">
-                <div class="option-header">
-                  <span class="option-name">Medium</span>
-                  <span class="option-size">(1.5 GB)</span>
-                </div>
-                <div class="option-desc">Very accurate, but runs slower.</div>
-              </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="medium" data-size="1500" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Medium</span>
+                    <span class="option-size">(1.5 GB)</span>
+                  </span>
+                  <span class="option-desc">Very accurate, but runs slower.</span>
+                </span>
+              </button>
             </div>
-            <div class="dropdown-option" data-value="large" data-size="3000">
-              <div class="option-content">
-                <div class="option-header">
-                  <span class="option-name">Large</span>
-                  <span class="option-size">(3 GB)</span>
-                </div>
-                <div class="option-desc">
-                  Most accurate option, takes the longest time.
-                </div>
-              </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="large" data-size="3000" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Large</span>
+                    <span class="option-size">(3 GB)</span>
+                  </span>
+                  <span class="option-desc">Most accurate option, takes the longest time.</span>
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -275,8 +276,8 @@
           </div>
           <div class="dropdown-options" id="language-options">
             <div class="dropdown-search">
-              <input type="search" id="language-search" placeholder="Search language..." autocomplete="off"
-                aria-label="Search language" />
+              <label for="language-search">Search language</label>
+              <input type="search" id="language-search" autocomplete="off" />
             </div>
             <div id="language-options-list" role="listbox" aria-labelledby="language-label">
               <div class="dropdown-option selected" data-value="auto">
@@ -459,7 +460,7 @@
 
       <details class="format-section control-group">
         <summary>
-          <strong>Subtitle Format</strong>
+          <strong>Subtitle format</strong>
           <span id="format-summary" class="disclosure-note">Auto · 2 lines</span>
         </summary>
         <div class="formatter-panel">
@@ -504,16 +505,16 @@
       </details>
 
       <details id="vocabulary-section" class="vocabulary-section control-group">
-        <summary><strong>Vocabulary</strong> <span id="vocabulary-summary" class="disclosure-note">Optional</span></summary>
+        <summary><strong id="vocabulary-label">Vocabulary</strong> <span id="vocabulary-summary" class="disclosure-note">Optional</span></summary>
         <div class="vocabulary-editor">
           <textarea id="vocabulary-input" class="text-input" rows="4" maxlength="400" autocomplete="off"
-            aria-label="Vocabulary" aria-describedby="vocabulary-hint vocabulary-error"
-            placeholder="Enter preferred spellings separated by commas or line breaks."></textarea>
-          <span id="vocabulary-hint" hidden>Separate preferred spellings with commas or line breaks, and put each source =&gt; replacement rule on its own line.</span>
+            aria-labelledby="vocabulary-label" aria-describedby="vocabulary-hint vocabulary-error"
+            placeholder="Preferred spellings"></textarea>
+          <p id="vocabulary-hint">Separate terms with commas or new lines. For automatic corrections, put each source =&gt; replacement on its own line.</p>
           <p id="vocabulary-error" aria-live="polite"></p>
         </div>
       </details>
-    </div>
+    </main>
 
       <!-- Result notice, progress, and actions -->
       <footer id="transcribe-footer" class="transcribe-button-container" aria-label="Transcription actions">

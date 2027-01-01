@@ -29,7 +29,7 @@
   --border-subtle: #303030;
   --border-light: #444444;
   /* Unselected control outlines and tracks: >= 3:1 against surfaces (WCAG 1.4.11). */
-  --control-off: #757575;
+  --control-off: #858585;
   --scrollbar-thumb: #424242;
   --log-bg: #0a0a0a;
 
@@ -63,7 +63,7 @@
   --spacing-md: 12px;
   --spacing-lg: 16px;
   --control-height: 34px;
-  --icon-target: 28px;
+  --icon-target: 32px;
 
   --font-family:
     "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -244,7 +244,7 @@ p {
 
 .header-version {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
   line-height: 1;
 }
@@ -255,11 +255,13 @@ body.light-theme .header-brand img {
 }
 
 @media (max-width: 314px) {
-  .header-brand-copy {
-    flex-direction: column;
-    gap: var(--spacing-xs);
+  .header-version {
+    display: none;
   }
+}
 
+@media (max-width: 319px) {
+  .header-brand-copy,
   .header .header-right,
   .header .status-wrapper {
     gap: var(--spacing-xs);
@@ -283,10 +285,10 @@ body.light-theme .header-brand img {
   align-items: center;
   gap: var(--spacing-sm);
   padding: 4px 8px;
-  height: 28px;
+  min-height: 32px;
   background: var(--surface-color);
   border-radius: var(--radius-md);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
@@ -316,21 +318,6 @@ body.light-theme .header-brand img {
 
 .indicator.loading {
   background-color: var(--warning-color);
-  animation: pulseGlow 1.8s ease-in-out infinite;
-}
-
-@keyframes pulseGlow {
-
-  0%,
-  100% {
-    opacity: 1;
-    box-shadow: 0 0 4px rgba(245, 158, 11, 0.4);
-  }
-
-  50% {
-    opacity: 0.6;
-    box-shadow: 0 0 8px rgba(245, 158, 11, 0.6);
-  }
 }
 
 .status-text {
@@ -353,8 +340,11 @@ button {
 
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.log-container:focus-visible,
 .dropdown-selected:focus-visible {
-  outline: 2px solid var(--accent-bright);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
@@ -447,7 +437,7 @@ input:focus-visible,
 }
 
 .settings-section {
-  margin-top: var(--spacing-lg);
+  margin-top: var(--spacing-md);
 }
 
 .full-width {
@@ -464,18 +454,12 @@ input:focus-visible,
   flex: 1;
 }
 
-.log-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin: var(--spacing-md) 0 var(--spacing-sm);
-  flex-wrap: wrap;
-  gap: var(--spacing-xs);
-}
-
 .log-actions {
   display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-sm);
 }
 
 .copy-log-status {
@@ -499,7 +483,7 @@ input:focus-visible,
 }
 
 .main-view .control-group {
-  margin-bottom: 6px;
+  margin-bottom: var(--spacing-sm);
 }
 
 /* Forms */
@@ -566,17 +550,23 @@ input:focus-visible,
 }
 
 .transcribe-fields > .control-group {
-  display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
   align-items: center;
 }
 
 .transcribe-fields > .control-group > label {
   margin: 0;
+  min-width: 74px;
+}
+
+.transcribe-fields .custom-dropdown {
+  flex: 1 1 7em;
+  min-width: 0;
 }
 
 .transcribe-fields .dropdown-selected {
-  min-height: 28px;
   padding: 4px 8px;
 }
 
@@ -584,13 +574,12 @@ input:focus-visible,
 
 .transcribe-fields .selected-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .format-section > summary,
 .vocabulary-section > summary,
+#system-logs > summary,
 .format-more > summary {
   position: relative;
   display: flex;
@@ -599,15 +588,12 @@ input:focus-visible,
   gap: 6px;
   padding: 7px 26px 7px 0;
   cursor: pointer;
-}
-
-.format-section > summary > strong,
-.vocabulary-section > summary > strong {
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .disclosure-note {
-  min-width: 0;
+  min-width: min(100%, 7ch);
+  margin-inline-start: auto;
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -622,16 +608,18 @@ summary:hover {
 }
 
 summary:focus-visible {
-  outline: 2px solid var(--accent-bright);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
 .format-section > summary::-webkit-details-marker,
 .vocabulary-section > summary::-webkit-details-marker,
+#system-logs > summary::-webkit-details-marker,
 .format-more > summary::-webkit-details-marker { display: none; }
 
 .format-section > summary::after,
 .vocabulary-section > summary::after,
+#system-logs > summary::after,
 .format-more > summary::after {
   content: "";
   position: absolute;
@@ -646,6 +634,7 @@ summary:focus-visible {
 
 .format-section[open] > summary::after,
 .vocabulary-section[open] > summary::after,
+#system-logs[open] > summary::after,
 .format-more[open] > summary::after { transform: rotate(45deg); }
 
 .vocabulary-editor {
@@ -659,6 +648,13 @@ summary:focus-visible {
   font-family: inherit;
   background: var(--bg-color);
 }
+#vocabulary-hint {
+  margin: var(--spacing-xs) 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 #vocabulary-error {
   margin: var(--spacing-sm) 0 0;
   color: var(--text-secondary);
@@ -726,6 +722,16 @@ body.light-theme .formatter-select-row select {
 }
 
 @media (max-width: 319px) {
+  .sequence-context {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sequence-context .panel-check {
+    grid-column: auto;
+    grid-row: auto;
+    justify-self: start;
+  }
+
   .content-preset-options {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -747,19 +753,17 @@ body.light-theme .formatter-select-row select {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 24px;
+  min-height: 28px;
   padding: var(--spacing-xs);
   color: var(--text-secondary);
   background: var(--bg-elevated);
   border: 1px solid var(--control-off);
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
   text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   transition:
     background-color var(--transition-fast),
     border-color var(--transition-fast),
@@ -773,7 +777,7 @@ body.light-theme .formatter-select-row select {
 }
 
 .mini-check input:focus-visible + span {
-  outline: 2px solid var(--accent-bright);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
@@ -941,7 +945,7 @@ label {
   padding: 6px var(--spacing-sm);
   color: var(--text-primary);
   background: var(--surface-color);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--control-off);
   border-radius: var(--radius-md);
   font-size: 13px;
 }
@@ -998,9 +1002,7 @@ label {
 
 .transcribe-btn .btn-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .transcribe-btn:hover:not(:disabled) {
@@ -1053,7 +1055,7 @@ label {
   transition: background-color var(--transition-speed);
 }
 
-.cancel-btn:hover {
+.cancel-btn:not(:disabled):hover {
   background-color: var(--error-fill-hover);
 }
 
@@ -1071,10 +1073,11 @@ label {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: var(--spacing-sm) var(--spacing-md);
-  height: 96px;
+  height: clamp(120px, 28vh, 220px);
   overflow-y: auto;
+  overflow-wrap: anywhere;
   font-family: var(--font-family);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-primary);
   box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.3);
 }
@@ -1087,7 +1090,7 @@ label {
 .log-time {
   color: var(--text-muted);
   margin-right: 8px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 /* Log types - same size, different colors */
@@ -1192,7 +1195,7 @@ label {
   justify-content: center;
 }
 
-.close-btn:hover {
+.close-btn:not(:disabled):hover {
   background: var(--surface-hover);
   color: var(--text-strong);
 }
@@ -1239,7 +1242,7 @@ label {
 }
 
 .toggle-label input:focus-visible + .toggle-slider {
-  outline: 2px solid var(--accent-bright);
+  outline: 2px solid var(--text-primary);
   outline-offset: 2px;
 }
 
@@ -1465,23 +1468,26 @@ label {
   border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
 .diagnostics-chip.ok {
-  color: var(--success-color);
+  color: var(--text-primary);
   background: var(--success-bg);
+  border: 1px solid var(--success-border);
 }
 
 .diagnostics-chip.warning {
-  color: var(--warning-color);
+  color: var(--text-primary);
   background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
 }
 
 .diagnostics-chip.error {
-  color: var(--error-color);
+  color: var(--text-primary);
   background: var(--error-bg);
+  border: 1px solid var(--error-border);
 }
 
 .diagnostics-list {
@@ -1511,25 +1517,25 @@ label {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
 }
 
 .diagnostic-badge.ok {
-  color: var(--success-color);
+  color: var(--text-primary);
   background: var(--success-bg);
   border: 1px solid var(--success-border);
 }
 
 .diagnostic-badge.warning {
-  color: var(--warning-color);
+  color: var(--text-primary);
   background: var(--warning-bg);
   border: 1px solid var(--warning-color);
 }
 
 .diagnostic-badge.error {
-  color: var(--error-color);
+  color: var(--text-primary);
   background: var(--error-bg);
   border: 1px solid var(--error-border);
 }
@@ -1552,7 +1558,7 @@ label {
 
 .diagnostic-detail {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
   margin-top: var(--spacing-xs);
   overflow-wrap: anywhere;
@@ -1775,7 +1781,7 @@ label {
   justify-content: space-between;
   align-items: center;
   background: var(--gradient-surface);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--control-off);
   border-radius: var(--radius-md);
   min-height: var(--control-height);
   padding: 6px var(--spacing-sm);
@@ -1826,7 +1832,7 @@ label {
 }
 
 .dropdown-arrow {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
   transition: transform var(--transition-smooth);
 }
@@ -1837,10 +1843,8 @@ label {
 }
 
 .dropdown-options {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
+  position: fixed;
+  padding: 4px;
   background: var(--surface-color);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -1853,19 +1857,6 @@ label {
 
 .custom-dropdown.open .dropdown-options {
   display: block;
-  animation: dropdownSlide var(--transition-normal);
-}
-
-@keyframes dropdownSlide {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 .dropdown-option {
@@ -1887,13 +1878,50 @@ label {
 }
 
 .dropdown-option:focus-visible {
-  outline: 2px solid var(--accent-bright);
-  outline-offset: -2px;
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+  position: relative;
   background-color: var(--surface-hover);
 }
 
 .dropdown-option.selected {
   background-color: var(--accent-light);
+}
+
+#model-selected {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+}
+
+.model-row {
+  display: flex;
+  align-items: center;
+}
+
+.model-row:not(:last-child) {
+  border-bottom: 1px solid var(--border-color);
+}
+
+.model-row .dropdown-option {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.model-row .dropdown-option:not(.selected):not(:hover):not(:focus-visible) {
+  background: transparent;
+}
+
+.model-row .option-desc {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.model-row button:focus-visible {
+  outline-offset: -2px;
 }
 
 .option-content {
@@ -1924,6 +1952,13 @@ label {
   font-size: 11px;
   color: var(--text-secondary);
   line-height: 1.25;
+}
+
+#model-options .dropdown-option:not(.selected):hover .option-size,
+#model-options .dropdown-option:not(.selected):hover .option-desc,
+#model-options .dropdown-option:not(.selected):focus-visible .option-size,
+#model-options .dropdown-option:not(.selected):focus-visible .option-desc {
+  color: var(--text-primary);
 }
 
 /* Option Button (Download/Checkmark) */
@@ -1968,6 +2003,7 @@ label {
   background: var(--accent-light);
   border-color: var(--accent-color);
   color: var(--accent-bright);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 /* Downloaded State (Checkmark) */
@@ -2002,7 +2038,7 @@ label {
   width: 100%;
   padding: 6px 8px;
   background: var(--bg-color);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--control-off);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: 12px;
@@ -2012,11 +2048,6 @@ label {
 
 .dropdown-search input:focus {
   border-color: var(--accent-color);
-}
-
-.dropdown-search input::placeholder {
-  color: var(--text-secondary);
-  opacity: 0.7;
 }
 
 /* No results message */
@@ -2043,7 +2074,7 @@ body.light-theme {
   --border-color: #c4c4c4;
   --border-subtle: #d6d6d6;
   --border-light: #b8b8b8;
-  --control-off: #8a8a8a;
+  --control-off: #707070;
   --scrollbar-thumb: #c4c4c4;
   --log-bg: #fafafa;
   --success-color: #1e7a45;
@@ -2060,6 +2091,50 @@ body.light-theme .delete-icon {
 
 body.light-theme .custom-dropdown .dropdown-options {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.mini-check:hover input:not(:disabled) + span {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.cancel-btn:not(:disabled):active,
+.close-btn:not(:disabled):active,
+.mini-check:active input:not(:disabled) + span,
+.mini-check input:not(:disabled):active + span,
+.custom-dropdown #model-selected:not(:disabled):active,
+.model-row .dropdown-option:active,
+.option-btn.download:active {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+
+.cancel-btn:disabled,
+.close-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --icon-target: 44px;
+    --control-height: 44px;
+  }
+
+  button,
+  .status-wrapper,
+  .transcribe-btn,
+  .secondary-btn,
+  .secondary-btn.small-btn,
+  .danger-btn,
+  summary,
+  .mini-check span,
+  .panel-check,
+  .toggle-label,
+  .dropdown-option,
+  .dropdown-search input,
+  .formatter-slider-row input,
+  .formatter-panel select {
+    min-height: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
