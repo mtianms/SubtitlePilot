@@ -17,3 +17,4 @@ Thumbs.db
 .superpowers/
 anti-slop/
 .gitignore
+.orca/
