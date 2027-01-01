@@ -6,6 +6,16 @@ Tujuan: hemat ruang di panel Premiere dan jelaskan bahwa pilihan mengatur teks, 
 
 Pengguna memilih Subtitle length daripada Text formatting preset atau menghapus preset: pilihan cepat tetap ada tanpa nama platform. Pengguna memilih mockup 2: sembunyikan detail di More settings. Mockup 1 mempercepat akses manual, tetapi selalu memakan ruang vertikal.
 
+## Panel utama — B · Compact
+
+Pengguna memilih B untuk menghemat ruang. A mempertahankan dua kolom yang familiar tetapi menyisakan ruang lebih sempit untuk nilai dropdown. C memisahkan kelompok dengan kartu yang lebih jelas tetapi memakai lebih banyak ruang.
+
+- Pertahankan tema Premiere, logo, versi, status, dan akses Settings. Rapatkan jarak header, isi, dan footer.
+- Tampilkan nama dan informasi sequence di kiri, Use In/Out di kanan. Susun Model dan Language dalam dua baris dengan label di kiri dan dropdown di kanan.
+- Pisahkan Subtitle Format dan Vocabulary dengan garis tipis tanpa kartu. Pertahankan ringkasan dan perilaku buka-tutup. Pertahankan Keep SRT file dan tombol transkripsi di footer.
+- Gunakan data asli Premiere, bukan contoh dari prototipe. Pertahankan status, progres, pesan, pembatalan, dan dialog Settings yang ada. Tidak mendesain ulang dialog atau mengubah alur transkripsi.
+- Periksa lebar 280, 330, dan 400 px: tanpa gulir horizontal, kontrol tetap terjangkau saat bagian dibuka, nama panjang tidak menutupi kontrol lain.
+
 ## Perilaku
 
 - Hapus Format preview dan contoh teks. Saat Subtitle Format dibuka, tampilkan Subtitle length dengan Auto, Short, Medium, Long. More settings tertutup secara default.
