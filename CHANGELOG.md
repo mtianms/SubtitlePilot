@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.4.0]
+
+### Plugin
+
+#### Added
+
+- Added Auto, Short, Medium, and Long subtitle presets. Adjust words per line and the maximum number of lines, and see a summary of your settings before transcribing.
+
+#### Changed
+
+- Keep transcription controls visible while scrolling and improve readability in narrow panels and across Premiere themes.
+- Show the active processing device, including CPU fallback, and report the exported range in the completion notice.
+- Prefer natural caption breaks and give dense captions more reading time without overlapping the next caption or exceeding the selected range.
+
+#### Fixed
+
+- Align caption starts with detected speech after long pauses and when word timing is unavailable.
+- Use detected speech boundaries to extend caption ends so background audio alone does not keep captions on screen.
+
+### Repository
+
+#### Added
+
+- Added support for building Windows x64 ZXP packages on Linux ARM64.
+
+#### Changed
+
+- Include the build date and time in Windows ZXP filenames.
+
 ## [1.3.0]
 
 ### Added

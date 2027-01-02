@@ -83,6 +83,27 @@ test("speech tails: adding background audio leaves the same speech end", async (
   }
 });
 
+test("speech tails stay within the next caption and export with or without a quiet effect", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-mix-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "mix.wav");
+  const windows = srt.captionWindows(srt.formatCaptions(
+    "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n00:00:01,300 --> 00:00:02,000\nSecond",
+  ));
+  const clock = [{ start: 0, end: 1200 }, { start: 1300, end: 2300 }];
+  const exportEnd = 2.2;
+  const ends = [];
+  for (const background of [0, 0.02]) {
+    writeWav(file, {
+      durationMs: 2500,
+      amplitude: (ms) => ms < 1200 || (ms >= 1300 && ms < 2150) ? 0.3 : background,
+    });
+    ends.push(await extendSpeechEnds(file, windows, clock, exportEnd));
+  }
+  assert.deepEqual(ends[0], [1300, 2200]);
+  assert.deepEqual(ends[1], ends[0]);
+});
+
 const tailCases = [
   { name: "short remaining speech range plus padding", want: 175, vadEnd: 25 },
   { name: "next caption caps the extension", want: 250, next: 250, vadEnd: 500 },

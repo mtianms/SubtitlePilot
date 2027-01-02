@@ -416,6 +416,27 @@ test("Whisper without word JSON preserves the VAD gap in both layouts", () => {
   });
 });
 
+test("Whisper without word JSON splits Short captions after the speech onset", () => {
+  runScenario(async () => {
+    const { captionWindows } = require(path.join(libDir, "srt"));
+    const operation = startTranscription(null, {
+      ...options, maxWordsPerLine: 3, maxLines: 1, maxSubtitleEndTime: 4.5,
+    });
+    await operation.started;
+    proc.stderr.write("vad_segment_info: orig_start: 0, orig_end: 1, vad_start: 0, vad_end: 1\n");
+    proc.stderr.write("vad_segment_info: orig_start: 3, orig_end: 5, vad_start: 1, vad_end: 3\n");
+    writeSrt("1\n00:00:00,000 --> 00:00:01,000\nkarena sistem\n\n" +
+      "2\n00:00:01,000 --> 00:00:05,000\nsatu dua tiga empat lima enam");
+    proc.emit("close", 0);
+    const result = await operation.pending;
+    assert.deepEqual(captionWindows(result.srtContent), [
+      { start: 0, end: 1 }, { start: 3, end: 4 }, { start: 4, end: 4.5 },
+    ]);
+    assert.deepEqual(result.srtContent.split("\n\n").map((block) => block.split("\n").slice(2).join(" ")),
+      ["karena sistem", "satu dua tiga", "empat lima enam"]);
+  });
+});
+
 test("unreadable WAV during speech tail analysis preserves the formatted SRT", () => {
   runScenario(async () => {
     const warnings = [];

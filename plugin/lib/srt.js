@@ -306,6 +306,32 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules =
   }
   if (blocks.length === 0) return srtContent;
 
+  const rangeEndMs = Math.round((maxSubtitleEndTime ?? Infinity) * 1000);
+  const minCaptionMs = Math.round(MIN_CAPTION_SECONDS * 1000);
+  let speechIndex = 0;
+  function fallbackOnsetMs(startMs, limitMs) {
+    if (!clock?.length) return startMs;
+    while (speechIndex < clock.length && clock[speechIndex].end <= startMs) speechIndex++;
+    const range = clock[speechIndex];
+    return range && range.start - startMs >= 500 && range.start + minCaptionMs <= limitMs
+      ? range.start : startMs;
+  }
+
+  if (clock?.length) {
+    for (let i = 0; i < blocks.length; i++) {
+      const block = blocks[i];
+      if (block.words) continue;
+      const startMs = Math.round(block.startTime * 1000);
+      const limitMs = Math.min(rangeEndMs,
+        Math.round(Math.min(block.endTime, blocks[i + 1]?.startTime ?? Infinity) * 1000));
+      const onsetMs = fallbackOnsetMs(startMs, limitMs);
+      if (onsetMs === startMs) continue;
+      const previous = blocks[i - 1];
+      if (previous && previous.endTime > block.startTime) previous.endTime = block.startTime;
+      block.startTime = onsetMs / 1000;
+    }
+  }
+
   const smart = maxWordsPerLine === 0;
   const phrases = new Map();
   for (const { to } of rules) {
@@ -456,9 +482,7 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules =
     }
   }
 
-  const rangeEndMs = Math.round((maxSubtitleEndTime ?? Infinity) * 1000);
-  const minCaptionMs = Math.round(MIN_CAPTION_SECONDS * 1000);
-  let speechIndex = 0;
+  speechIndex = 0;
   for (let i = 0; i < captions.length; i++) {
     const caption = captions[i];
     const next = captions[i + 1];
@@ -475,15 +499,8 @@ function layoutCaptions(srtContent, { maxWordsPerLine = 0, maxLines = 2, rules =
         nextMs <= (caption.speechEndMs !== undefined ? Math.min(rangeLimit, extensionLimit) : rangeLimit)) {
       endMs = nextMs;
     }
-    let onsetMs = startMs;
-    if (caption.speechEndMs === undefined && clock?.length) {
-      while (speechIndex < clock.length && clock[speechIndex].end <= startMs) speechIndex++;
-      const range = clock[speechIndex];
-      if (range && range.start - startMs >= 500 &&
-          range.start + minCaptionMs <= Math.min(originalEndMs, rangeLimit)) {
-        onsetMs = range.start;
-      }
-    }
+    const onsetMs = caption.speechEndMs === undefined
+      ? fallbackOnsetMs(startMs, Math.min(originalEndMs, rangeLimit)) : startMs;
     caption.start = onsetMs / 1000;
     caption.end = endMs / 1000;
   }
