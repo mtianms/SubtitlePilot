@@ -16,8 +16,10 @@
 
 #### Fixed
 
-- Align caption starts with detected speech after long pauses and when word timing is unavailable.
+- Align caption starts with detected speech after long pauses. When word timing is unavailable, align starts before splitting or merging captions.
 - Use detected speech boundaries to extend caption ends so background audio alone does not keep captions on screen.
+- Show how to find the temporary SRT and explain that it is kept for up to seven days when it cannot be saved next to the project after a failed import, a bin-only import, or cancellation before import.
+- Keep the selected In/Out range visible when the total sequence duration is unknown, instead of showing `Full sequence 0:00`.
 
 ### Repository
 
@@ -27,7 +29,7 @@
 
 #### Changed
 
-- Include the build date and time in Windows ZXP filenames.
+- Include the Jakarta build date and time in Windows ZXP filenames produced by GitHub Actions.
 
 ## [1.3.0]
 
