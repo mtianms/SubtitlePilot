@@ -1810,6 +1810,7 @@
   }
 
   function formatClock(seconds) {
+    if (seconds == null) return "";
     const value = Number(seconds);
     if (!Number.isFinite(value) || value < 0) return "";
     const total = Math.round(value);
@@ -1824,7 +1825,7 @@
     const info = range || {};
     const full = formatClock(info.fullDurationSeconds);
     const coversAll = info.hasInOut && Number(info.inPointSeconds) <= 0 &&
-      Number.isFinite(Number(info.fullDurationSeconds)) &&
+      info.fullDurationSeconds != null && Number.isFinite(Number(info.fullDurationSeconds)) &&
       Number(info.outPointSeconds) >= Number(info.fullDurationSeconds) - 0.001;
     if (!state.useInOutRange || !info.hasInOut || coversAll) {
       const note = state.useInOutRange && !info.hasInOut ? ", no In/Out set" : "";
@@ -1844,7 +1845,10 @@
     if (!context) return;
     const name = context.success && !context.error && context.sequenceName;
     const title = name || (context.error ? "Sequence unavailable" : "No active sequence");
-    if (elements.sequenceName.textContent !== title) elements.sequenceName.textContent = title;
+    if (elements.sequenceName.textContent !== title) {
+      elements.sequenceName.textContent = title;
+      elements.sequenceName.title = title;
+    }
     const warning = !name || !context.projectPath;
     const text = context.error ? "Could not read the active sequence from Premiere."
       : !name ? "Open one in the Timeline."
@@ -2405,7 +2409,7 @@
         (message) => logVerbose(message),
       );
 
-      if (state.cancelRequested) throw new Error("Transcription cancelled");
+      if (state.cancelRequested && result.subtitleCount === 0) throw new Error("Transcription cancelled");
       await handleTranscriptionComplete(result, exportMeta, sequenceContext);
     } finally {
       // Clean up temp audio file
@@ -2434,6 +2438,11 @@
   }
 
   async function handleTranscriptionComplete(result, exportMeta = {}, sequenceContext = null) {
+    function retentionNote(srtPath) {
+      return isInTempDir(srtPath) && require("fs").existsSync(srtPath)
+        ? " The temporary SRT is kept for up to 7 days." : "";
+    }
+
     state.modelReady = true;
     state.startupFailed = false;
     updateModelAvailabilityUI();
@@ -2448,7 +2457,7 @@
       const showFile = require("fs").existsSync(srtPath)
         ? { label: isInTempDir(srtPath) ? "Show temporary SRT (7 days)" : "Show SRT", run: () => revealFile(srtPath) }
         : null;
-      showNotice("Transcription cancelled before captions were added.", "info", showFile, Boolean(showFile));
+      showNotice(`Transcription cancelled before captions were added.${retentionNote(srtPath)}`, "info", showFile, Boolean(showFile));
       return;
     }
     log(
@@ -2509,14 +2518,14 @@
       showNotice(`Done: ${captions} added to the timeline (${details}).`, "success", showFile);
     } else if (importResult && importResult.success) {
       showNotice(
-        `${captions} created and imported to the Project panel, but not added to the timeline. Drag the SRT item onto the sequence to add it.`,
+        `${captions} created and imported to the Project panel, but not added to the timeline. Drag the SRT item onto the sequence to add it.${retentionNote(srtPath)}`,
         "warning",
         showFile,
         true,
       );
     } else {
       showNotice(
-        `${captions} created, but Premiere could not import them. Import the SRT manually with File > Import.${isInTempDir(srtPath) ? " The temporary SRT is kept for up to 7 days." : ""}`,
+        `${captions} created, but Premiere could not import them. Import the SRT manually with File > Import.${retentionNote(srtPath)}`,
         "warning",
         showFile,
         true,

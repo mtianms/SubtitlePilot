@@ -56,6 +56,29 @@ function fallbackClock(start, firstEnd = 1000) {
   ];
 }
 
+for (const maxSubtitleEndTime of [undefined, 4.5]) {
+  test(`Short corrects fallback onset before splitting (export end ${maxSubtitleEndTime})`, () => {
+    const result = srt.formatCaptions(fallbackSrt.replace(fallbackText, "satu dua tiga empat lima enam"), {
+      maxWordsPerLine: 3, maxLines: 1, clock: fallbackClock(3000), maxSubtitleEndTime,
+    });
+    assert.deepEqual(srt.captionWindows(result), [
+      { start: 0, end: 1 }, { start: 3, end: 4 }, { start: 4, end: maxSubtitleEndTime ?? 5 },
+    ]);
+    assert.deepEqual(captionText(result), ["karena sistem", "satu dua tiga", "empat lima enam"]);
+  });
+
+  test(`Auto keeps the fallback speech gap before chaining (export end ${maxSubtitleEndTime})`, () => {
+    const input = cue("halo", "00:00:00,700") + "\n\n2\n00:00:00,700 --> 00:00:05,000\napa kabar";
+    const result = srt.formatCaptions(input, { clock: fallbackClock(3000, 700), maxSubtitleEndTime });
+    const windows = srt.captionWindows(result);
+    assert.deepEqual(windows.map(({ start }) => start), [0, 3]);
+    assert.ok(windows[0].end >= 0.7 && windows[0].end <= 3);
+    assert.equal(windows[1].end, maxSubtitleEndTime ?? 5);
+    assert.deepEqual(captionText(result), ["halo", "apa kabar"]);
+    assert.deepEqual(captionText(srt.formatCaptions(input, { maxSubtitleEndTime })), ["halo apa kabar"]);
+  });
+}
+
 for (const maxWordsPerLine of [0, 3]) {
   test(`fallback onset preserves a VAD gap and text with ${maxWordsPerLine} words per line`, () => {
     const result = srt.formatCaptions(fallbackSrt, { maxWordsPerLine, clock: fallbackClock(3000) });

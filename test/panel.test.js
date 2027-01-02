@@ -477,6 +477,24 @@ test("sequence card shows the actual export scope and replaces stale details whe
   assert.equal(sequenceName.textContent, "Sequence unavailable");
 });
 
+for (const [label, range, useInOut, expected] of [
+  ["null duration", { fullDurationSeconds: null }, false, "Full sequence"],
+  ["missing duration", {}, false, "Full sequence"],
+  ["zero duration", { fullDurationSeconds: 0 }, false, "Full sequence 0:00"],
+  ["In/Out with unknown total", {
+    hasInOut: true, inPointSeconds: 0, outPointSeconds: 30, durationSeconds: 30, fullDurationSeconds: null,
+  }, true, "In/Out 0:00–0:30 (0:30)"],
+  ["unset In/Out", { fullDurationSeconds: 120 }, true, "Full sequence 2:00, no In/Out set"],
+]) {
+  test(`sequence card shows ${label}`, () => {
+    const panel = loadPanel();
+    panel.state.useInOutRange = useInOut;
+    assert.equal(panel.describeRange(range), expected);
+    panel.renderSequenceInfo({ ...sequence, range });
+    assert.equal(panel.elements.sequenceInfo.textContent, expected);
+  });
+}
+
 test("language search applies the latest input before Enter and arrow selection", () => {
   const panel = loadPanel();
   const dropdown = panel.document.getElementById("language-test-dropdown");
@@ -722,29 +740,59 @@ test("cancelling before import skips Premiere and cancelling during import is ig
   assert.equal(imports, 1);
 });
 
-test("failed SRT rescue exposes the temporary file and its retention period", async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-rescue-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const tempDir = path.join(dir, "temp");
-  fs.mkdirSync(tempDir);
-  const srtPath = path.join(tempDir, "Main_abc.srt");
-  fs.writeFileSync(srtPath, "1\n00:00:00,000 --> 00:00:01,000\nHi\n");
-  fs.writeFileSync(path.join(dir, "SubtitlePilot"), "blocking file");
-  const panel = loadPanel({
-    getPaths: () => ({ modelsDir: "models", defaultModelsDir: "models", tempDir }),
-  }, (_script, callback) => callback(JSON.stringify({ success: false, message: "import failed" })));
-  panel.state.saveSrtEnabled = false;
-  await panel.handleTranscriptionComplete(
-    { srtPath, subtitleCount: 1 },
-    {},
-    { ...sequence, projectPath: path.join(dir, "demo.prproj") },
-  );
-  assert.equal(fs.existsSync(srtPath), true);
-  panel.advance(30_000);
-  assert.equal(panel.elements.panelNoticeAction.textContent, "Show temporary SRT (7 days)");
-  assert.match(panel.elements.panelNoticeText.textContent, /kept for up to 7 days/);
-  assert.equal(panel.elements.panelNoticeAction.classList.contains("hidden"), false);
-});
+for (const [label, importResult, cancelRequested, blocked, message] of [
+  ["failed import", { success: false, message: "import failed" }, false, true, /Import the SRT manually/],
+  ["bin-only import", { success: true, mode: "bin" }, false, true, /Drag the SRT item/],
+  ["cancellation", null, true, true, /cancelled before captions were added/],
+  ["successful rescue", { success: false, message: "import failed" }, false, false, /Import the SRT manually/],
+]) {
+  test(`SRT recovery reports the available file after ${label}`, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-rescue-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const tempDir = path.join(dir, "temp");
+    fs.mkdirSync(tempDir);
+    let srtPath = path.join(tempDir, "Main_abc.srt");
+    const content = "1\n00:00:00,000 --> 00:00:01,000\nHi\n";
+    if (blocked) fs.writeFileSync(path.join(dir, "SubtitlePilot"), "blocking file");
+    const started = deferred();
+    const completion = deferred();
+    const panel = loadPanel({
+      getPaths: () => ({ modelsDir: "models", defaultModelsDir: "models", tempDir }),
+      transcribe({ outputPath }) {
+        started.resolve(outputPath);
+        return completion.promise;
+      },
+    }, (_script, callback) => {
+      assert.ok(!cancelRequested, "cancelled jobs must not attempt import");
+      callback(JSON.stringify(importResult));
+    });
+    panel.state.saveSrtEnabled = false;
+    const context = { ...sequence, projectPath: path.join(dir, "demo.prproj") };
+    if (cancelRequested) {
+      panel.setSequenceReader(async () => context);
+      panel.setExporter(async () => ({ success: true, audioPath: path.join(tempDir, "audio.wav") }));
+      const operation = panel.startTranscription();
+      srtPath = await started.promise;
+      panel.cancelTranscription();
+      fs.writeFileSync(srtPath, content);
+      completion.resolve({ srtPath, subtitleCount: 1 });
+      await operation;
+    } else {
+      fs.writeFileSync(srtPath, content);
+      await panel.handleTranscriptionComplete({ srtPath, subtitleCount: 1 }, {}, context);
+    }
+    panel.advance(30_000);
+    const { panelNoticeAction, panelNoticeText } = panel.elements;
+    assert.equal(panelNoticeAction.textContent, blocked ? "Show temporary SRT (7 days)" : "Show SRT");
+    assert.equal(panelNoticeAction.classList.contains("hidden"), false);
+    assert.match(panelNoticeText.textContent, message);
+    assert.equal((panelNoticeText.textContent.match(/kept for up to 7 days/g) || []).length, blocked ? 1 : 0);
+    if (blocked) assert.doesNotMatch(panelNoticeText.textContent, /saved.*project folder/i);
+    else assert.doesNotMatch(panelNoticeText.textContent, /temporary/i);
+    const retained = blocked ? srtPath : path.join(dir, "SubtitlePilot", "Main_1.srt");
+    assert.equal(fs.readFileSync(retained, "utf8"), content);
+  });
+}
 
 test("SRT recovery stays visible after cancellation or bin import", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-recovery-"));
