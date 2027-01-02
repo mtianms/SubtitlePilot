@@ -134,7 +134,7 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
       createDocumentFragment: () => element(),
       createTextNode: (text) => ({ textContent: text }),
     },
-    window: { addEventListener() {}, scrollBy() {}, innerHeight: 400 },
+    window: { addEventListener() {}, scrollBy() {}, innerHeight: 400, innerWidth: 480 },
     setTimeout(fn, delay) {
       const id = ++nextTimer;
       timers.set(id, { fn, at: now + delay });
@@ -150,7 +150,8 @@ function loadPanel(apiOverrides = {}, evalScript = (_script, callback) => callba
     initDropdownKeyboard, initDropdownSearch, initModelDropdown, updateModelDropdownIcons,
     loadSettings, initEventListeners,
     changeModelsDir, describeRange, showNotice, clearNotice,
-    renderSequenceInfo, refreshSequenceInfo,
+    renderSequenceInfo, refreshSequenceInfo, window,
+    applyDeviceSelectionToUI, updateUI,
     setSequenceReader(fn) { getActiveSequenceContext = fn; },
     setExporter(fn) { exportSequenceAudio = fn; },
     setConfirmation(fn) { showConfirmDialog = fn; }
@@ -1142,6 +1143,48 @@ test("validated export WAV bounds relative caption times, and the bridge receive
   }
 });
 
+test("completion reports the exported timeline scope without changing the sequence snapshot", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-export-range-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const srt = "1\n00:00:00,000 --> 00:00:01,000\nHello\n";
+  const range = Object.freeze({
+    hasInOut: true, inPointSeconds: 60, outPointSeconds: 90,
+    durationSeconds: 30, fullDurationSeconds: 120,
+  });
+  for (const [enabled, usedInOutRange, start, duration, expected] of [
+    [true, true, 15, 20, "In/Out 0:15–0:35 (0:20)"],
+    [true, false, 0, 120, "Full sequence 2:00, no In/Out set"],
+    [false, false, 0, 120, "(Full sequence 2:00"],
+    [true, true, 60, undefined, "In/Out 1:00–1:30 (0:30)"],
+    [true, true, 0, 120, "(Full sequence 2:00"],
+  ]) {
+    const imports = [];
+    const panel = transcriptionPanel(dir, {
+      async transcribe(options) {
+        fs.writeFileSync(options.outputPath, srt);
+        return { srtPath: options.outputPath, subtitleCount: 1 };
+      },
+    }, (script, callback) => callback(vm.runInNewContext(script, { $: { _PPP_: {
+      importSrtToTimeline(_file, _keep, offset) {
+        imports.push(offset);
+        return JSON.stringify({ success: true, mode: "track" });
+      },
+    } } })));
+    panel.state.useInOutRange = enabled;
+    panel.setSequenceReader(async () => ({ ...sequence, projectPath: path.join(dir, "demo.prproj"), range }));
+    panel.setExporter(async () => ({
+      success: true, audioPath: path.join(dir, "export.wav"), usedInOutRange,
+      timelineInPointSeconds: start, timelineDurationSeconds: duration, wavDurationSeconds: 10,
+    }));
+    await panel.startTranscription();
+    const notice = panel.elements.panelNoticeText.textContent;
+    assert.ok(notice.includes(expected), notice);
+    assert.equal(notice.includes("no In/Out set"), enabled && !usedInOutRange);
+    assert.deepEqual(imports, [start]);
+    assert.equal(panel.state.lastSequenceContext.range, range);
+  }
+});
+
 test("Vocabulary saves multiline drafts and blocks export until fixed", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-vocabulary-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -1371,25 +1414,37 @@ test("a corrupt model failure blocks transcription and offers a fresh model down
   assert.equal(option.contains(download), false);
 });
 
-test("Premiere brightness keeps host backgrounds only when muted text stays legible", () => {
-  for (const [gray, light, background] of [
-    [0x1e, false, "#1e1e1e"],
-    [0x77, false, "#1e1e1e"],
-    [0x88, true, "#fafafa"],
-    [0xfa, true, "#fafafa"],
-    [0x10, false, "#101010"],
-    [undefined, false, undefined],
-  ]) {
-    const skin = gray === undefined ? {} : {
-      panelBackgroundColor: { color: { red: gray, green: gray, blue: gray } },
-    };
-    const panel = loadPanel({}, undefined, skin);
-    const { documentElement, body } = panel.document;
-    documentElement.style.setProperty = (key, value) => { documentElement.style[key] = value; };
+test("Premiere brightness preserves host backgrounds with legible text and no palette drift", () => {
+  const skin = {};
+  const panel = loadPanel({}, undefined, skin);
+  const { body } = panel.document;
+  body.style.setProperty = (key, value) => { body.style[key] = value; };
+  panel.applyHostTheme();
+  assert.equal(body.style["--bg-color"], undefined);
+  assert.equal(body.classList.contains("light-theme"), false);
+
+  function luminance(hex) {
+    return hex.slice(1).match(/../g).reduce((sum, pair, i) => {
+      const c = parseInt(pair, 16) / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] *
+        (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  }
+  let dark;
+  for (const gray of [0x10, 0x1e, 0x36, 0x48, 0x77, 0x88, 0xfa, 0x10]) {
+    skin.panelBackgroundColor = { color: { red: gray, green: gray, blue: gray } };
     panel.applyHostTheme();
-    assert.equal(body.classList.contains("light-theme"), light);
-    assert.equal(documentElement.style["--bg-color"], background);
-    assert.equal(documentElement.style["--bg-solid"], background);
+    const background = `#${gray.toString(16).repeat(3)}`;
+    assert.equal(body.classList.contains("light-theme"), gray >= 0x77);
+    assert.equal(body.style["--bg-color"], background);
+    assert.equal(body.style["--bg-solid"], background);
+    for (const token of ["--bg-color", "--surface-color", "--bg-elevated", "--surface-hover", "--surface-active"]) {
+      const a = luminance(body.style[token]) + 0.05;
+      const b = luminance(body.style["--text-secondary"]) + 0.05;
+      assert.ok(Math.max(a, b) / Math.min(a, b) >= 4.5, `${background} ${token}`);
+    }
+    if (!dark) dark = { ...body.style };
+    else if (gray === 0x10) assert.deepEqual(body.style, dark);
   }
 });
 
@@ -1423,6 +1478,55 @@ test("dropdowns position within the viewport and close only on outside focus", (
   assert.equal(popup.style.top, "auto");
   assert.equal(popup.style.bottom, "84px");
   assert.equal(popup.style.maxHeight, "220px");
+  selected.getBoundingClientRect = () => ({ top, bottom: top + 34, left: 166, width: 140 });
+  for (const [viewport, left, width] of [[320, "52px", "260px"], [250, "8px", "234px"]]) {
+    panel.window.innerWidth = viewport;
+    open(); // Close before reopening at the new viewport width.
+    open();
+    assert.equal(popup.style.left, left);
+    assert.equal(popup.style.width, width);
+  }
+});
+
+test("header shows the device only while ready and restores it after transcription", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-device-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const panel = transcriptionPanel(dir, {
+    async transcribe(options, progress) {
+      assert.equal(options.useGpu, true);
+      progress(45, "Transcribing: 0%", { phase: "transcribing", progress: 0, processingMode: "cuda" });
+      assert.equal(status(), "Ready (GPU)");
+      progress(45, "Transcribing: 0%", { phase: "transcribing", progress: 0, processingMode: "cpu" });
+      assert.equal(status(), "Ready (CPU)");
+      fs.writeFileSync(options.outputPath, "1\n00:00:00,000 --> 00:00:01,000\nHello\n");
+      return { srtPath: options.outputPath, subtitleCount: 1 };
+    },
+  }, (_script, callback) => callback(JSON.stringify({ success: true, mode: "track" })));
+  const { state, elements } = panel;
+  const status = () => elements.serverStatusText.textContent;
+  panel.updateUI(true);
+  assert.equal(status(), "Ready");
+  Object.assign(state, { gpuAvailabilityKnown: true, gpuAvailable: true, cudaAvailable: true });
+  panel.applyDeviceSelectionToUI();
+  assert.equal(status(), "Ready (GPU)");
+  Object.assign(state, { manualDeviceEnabled: true, selectedDevice: "cpu" });
+  panel.applyDeviceSelectionToUI();
+  assert.equal(status(), "Ready (CPU)");
+  state.manualDeviceEnabled = false;
+  panel.applyDeviceSelectionToUI();
+  await panel.startTranscription();
+  assert.match(elements.panelNoticeText.textContent, /CPU/);
+  assert.equal(status(), "Ready (GPU)");
+  Object.assign(state, { manualDeviceEnabled: false, cudaAvailable: false });
+  panel.applyDeviceSelectionToUI();
+  assert.equal(status(), "Ready (CPU)");
+  state.modelReady = false;
+  panel.updateUI(true);
+  panel.applyDeviceSelectionToUI();
+  assert.equal(status(), "Model required");
+  panel.updateUI(false);
+  panel.applyDeviceSelectionToUI();
+  assert.equal(status(), "Error");
 });
 
 test("native model buttons retain Enter/Space activation and option navigation", () => {

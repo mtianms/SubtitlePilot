@@ -322,25 +322,24 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
 
     logger.debug(`Whisper args: ${args.join(" ")}`);
 
-    const estimatedMs = estimateProcessingTime(audioDuration, processingMode, model);
-
-    logger.debug(
-      `Audio duration estimate: ${audioDuration.toFixed(1)}s, Processing estimate: ${(estimatedMs / 1000).toFixed(1)}s`,
-    );
-
-    reportProgress(45, "Transcribing: 0%", {
-      phase: "transcribing",
-      progress: 0,
-      elapsedMs: 0,
-      estimatedTotalMs: estimatedMs,
-      remainingMs: null,
-      processingMode,
-      audioDuration,
-    });
     status("Starting transcription...");
     if (jobState.cancelled) throw new Error("Transcription cancelled");
 
     const runWhisper = (whisperArgs) => new Promise((resolve, reject) => {
+      let smoothedTotalMs = estimateProcessingTime(audioDuration, processingMode, model);
+      logger.debug(
+        `Audio duration estimate: ${audioDuration.toFixed(1)}s, Processing estimate: ${(smoothedTotalMs / 1000).toFixed(1)}s`,
+      );
+      reportProgress(45, "Transcribing: 0%", {
+        phase: "transcribing",
+        progress: 0,
+        elapsedMs: 0,
+        estimatedTotalMs: smoothedTotalMs,
+        remainingMs: null,
+        processingMode,
+        audioDuration,
+      });
+      if (jobState.cancelled) throw new Error("Transcription cancelled");
       const basename = workDir ? path.join(workDir, processingMode === "cpu" ? "cpu" : "gpu") : srtOutputPath;
       whisperArgs = whisperArgs.slice();
       whisperArgs[whisperArgs.indexOf("-of") + 1] = basename;
@@ -357,7 +356,6 @@ async function transcribeUnlocked(options, onProgress, onStatus, lock = null) {
       let stderr = "";
       let currentProgress = 0;
       let whisperProgress = 0;
-      let smoothedTotalMs = estimateProcessingTime(audioDuration, processingMode, model);
       let progressInterval = null;
       let settled = false;
       let processError = null;

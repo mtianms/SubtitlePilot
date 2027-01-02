@@ -681,8 +681,11 @@ test("a GPU out-of-memory failure retries once on CPU with the same audio", () =
     };
     delete require.cache[require.resolve(path.join(libDir, "transcribe"))];
     const gpuTranscribe = require(path.join(libDir, "transcribe"));
+    const modes = [];
     let started = new Promise((resolve) => { onSpawn = resolve; });
-    const pending = gpuTranscribe.transcribe(options);
+    const pending = gpuTranscribe.transcribe(options, (_percent, _message, meta) => {
+      if (meta?.phase === "transcribing" && meta.progress === 0) modes.push(meta.processingMode);
+    });
     await started;
     started = new Promise((resolve) => { onSpawn = resolve; });
     writeClock();
@@ -691,6 +694,7 @@ test("a GPU out-of-memory failure retries once on CPU with the same audio", () =
     proc.stderr.emit("data", Buffer.from("CUDA error: out of memory\n"));
     proc.emit("close", 1);
     await started;
+    const modesAtCpuSpawn = modes.slice();
     assert.equal(path.basename(artifact(".json")), "cpu.json");
     assert.equal(fs.existsSync(artifact(".json")), false);
     writeSrt("1\n00:00:00,000 --> 00:00:01,000\nhi\n");
@@ -701,6 +705,19 @@ test("a GPU out-of-memory failure retries once on CPU with the same audio", () =
     assert.match(result.srtContent, /hi/);
     assertClean();
     assert.deepEqual(spawned.map((args) => args.includes("-ng")), [false, true]);
+    assert.deepEqual(modesAtCpuSpawn, ["cuda", "cpu"]);
+    const cancelStarted = new Promise((resolve) => { onSpawn = resolve; });
+    const cancelled = gpuTranscribe.transcribe(options, (_percent, _message, meta) => {
+      if (meta?.phase === "transcribing" && meta.progress === 0 && meta.processingMode === "cpu") {
+        gpuTranscribe.cancelAll();
+      }
+    });
+    await cancelStarted;
+    onSpawn = () => { throw new Error("Spawned after cancellation callback"); };
+    proc.stderr.emit("data", Buffer.from("CUDA error: out of memory\n"));
+    proc.emit("close", 1);
+    await assert.rejects(cancelled, /Transcription cancelled/);
+    assert.equal(spawned.length, 3);
     for (const args of spawned) {
       assert.ok(args.includes("--vad"));
       assert.ok(args.includes("-osrt"));

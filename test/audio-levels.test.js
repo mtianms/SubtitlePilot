@@ -70,27 +70,35 @@ test("peakLevelsDb returns null for files it cannot measure", async (t) => {
   assert.equal(await peakLevelsDb(file, [{ start: 0, end: 1 }]), null);
 });
 
+test("speech tails: adding background audio leaves the same speech end", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subtitlepilot-mix-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "mix.wav");
+  for (const tail of [0, 200]) {
+    for (const background of [0, 0.06]) {
+      writeWav(file, { amplitude: (ms) => background + (ms < 1000 + tail ? 0.3 : 0) });
+      const ends = await extendSpeechEnds(file, [{ start: 0, end: 1 }], [{ start: 0, end: 1450 }]);
+      assert.deepEqual(ends, [1600]);
+    }
+  }
+});
+
 const tailCases = [
-  { name: "quieter speech", want: 500, tail: (ms) => ms < 350 ? 0.06 : 0, vadEnd: 350 },
-  { name: "same relative drop at one tenth the volume", want: 500, reference: 0.03, tail: (ms) => ms < 350 ? 0.006 : 0, vadEnd: 350 },
+  { name: "short remaining speech range plus padding", want: 175, vadEnd: 25 },
   { name: "next caption caps the extension", want: 250, next: 250, vadEnd: 500 },
   { name: "export boundary caps the extension", want: 300, limit: 300 },
   { name: "WAV duration caps the extension", want: 350, duration: 350 },
   { name: "extension is capped at one second", want: 1000 },
   { name: "only padding can pass the VAD boundary into music", want: 350, vadEnd: 200 },
-  { name: "silence", tail: () => 0 },
-  { name: "isolated spike", tail: (ms) => ms < 50 ? 0.3 : 0 },
-  { name: "new sound after 100 ms of silence", tail: (ms) => ms >= 100 ? 0.3 : 0 },
+  { name: "padding stops at next caption", want: 300, vadEnd: 200, next: 300 },
   { name: "music outside VAD", vadEnd: 0 },
   { name: "missing clock", noClock: true },
   { name: "unsupported WAV", unsupported: true },
   { name: "adjacent captions", next: 0, vadEnd: 500 },
-  { name: "one quiet block before activity", want: 400, tail: (ms) => ms >= 50 && ms < 250 ? 0.3 : 0 },
-  { name: "new sound after an established tail and a gap", want: 250, tail: (ms) => ms < 100 || ms >= 200 ? 0.3 : 0 },
 ];
 
 for (const {
-  name, want, reference = 0.3, tail = () => 0.3, vadEnd = 1500, next, limit,
+  name, want, vadEnd = 1500, next, limit,
   duration = 1600, noClock, unsupported,
 } of tailCases) {
   test(`speech tails: ${name}`, async (t) => {
@@ -106,7 +114,7 @@ for (const {
     assert.equal(Math.round(windows[0].end * 1000), E);
     assert.match(formatted, /Saya masih\nberbicara/);
     if (unsupported) fs.writeFileSync(file, "not a wav");
-    else writeWav(file, { durationMs: E + duration, amplitude: (ms) => ms < E ? reference : tail(ms - E) });
+    else writeWav(file, { durationMs: E + duration });
 
     const vad = createVadClock();
     vad.push(`vad_segment_info: orig_start: 0.5, orig_end: ${(E + vadEnd) / 1000}, vad_start: 0, vad_end: ${(E + vadEnd - 500) / 1000}\n`);

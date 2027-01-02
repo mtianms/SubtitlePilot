@@ -270,7 +270,7 @@
       ? "indicator online"
       : "indicator offline";
     elements.serverStatusText.textContent = state.modelReady
-      ? "Ready"
+      ? getReadyStatus()
       : "Model required";
     elements.serverStatusText.className = state.modelReady
       ? "status-text online"
@@ -676,9 +676,12 @@
     const above = trigger.top - 12;
     const limit = dropdownEl.classList.contains("simple") ? 220 : 240;
     const down = below >= limit || below >= above;
+    const viewport = window.innerWidth;
+    const width = Math.min(Math.max(trigger.width, 260), Math.max(0, viewport - 16));
+    const left = Math.max(8, Math.min(trigger.left, viewport - width - 8));
     Object.assign(popup.style, {
-      left: `${trigger.left}px`,
-      width: `${trigger.width}px`,
+      left: `${left}px`,
+      width: `${width}px`,
       top: down ? `${trigger.bottom + 4}px` : "auto",
       bottom: down ? "auto" : `${height - trigger.top + 4}px`,
       maxHeight: `${Math.max(0, Math.min(limit, down ? below : above))}px`,
@@ -1040,17 +1043,9 @@
 
         const value = btn.dataset.value;
 
-        // Update state
         state.selectedDevice = value;
-        elements.deviceSelect.value = value;
         saveSetting("device", value);
-
-        // Update button states
-        buttons.forEach((b) => {
-          const selected = b === btn;
-          b.classList.toggle("selected", selected);
-          b.setAttribute("aria-pressed", String(selected));
-        });
+        applyDeviceSelectionToUI();
 
         logVerbose(`Device: ${value.toUpperCase()}`);
       });
@@ -1064,6 +1059,7 @@
    * @returns {void}
    */
   function applyDeviceSelectionToUI() {
+    renderDeviceStatus();
     if (!elements.deviceSelector) return;
     const buttons = elements.deviceSelector.querySelectorAll(".device-btn");
     buttons.forEach((btn) => {
@@ -1084,6 +1080,23 @@
       return "cpu";
     }
     return state.selectedDevice;
+  }
+
+  function getReadyStatus() {
+    const actual = { cuda: "GPU", cpu: "CPU" }[state.processingMode];
+    const selected = getEffectiveDevice();
+    const device = actual || (selected !== "auto"
+      ? selected.toUpperCase()
+      : !state.gpuAvailabilityKnown ? ""
+        : state.gpuAvailable && state.cudaAvailable ? "GPU" : "CPU");
+    return device ? `Ready (${device})` : "Ready";
+  }
+
+  function renderDeviceStatus() {
+    const status = elements.serverStatusText;
+    if (status.className !== "status-text online") return;
+    const text = getReadyStatus();
+    if (status.textContent !== text) status.textContent = text;
   }
 
   function updateDeviceSelectorState() {
@@ -1350,7 +1363,7 @@
             ? "Model unavailable"
             : setupReady
               ? state.modelReady
-                ? "Ready"
+                ? getReadyStatus()
                 : "Model required"
               : "Setup required";
       elements.serverStatusText.className =
@@ -1542,7 +1555,10 @@
     }
     // The bar mirrors the percentage in the text; stages without one show no bar.
     setProgressBar(meta && meta.phase === "transcribing" ? meta.progress : null);
-    if (meta && meta.processingMode) state.processingMode = meta.processingMode;
+    if (meta && meta.processingMode) {
+      state.processingMode = meta.processingMode;
+      renderDeviceStatus();
+    }
 
     // Update transcribe button with progress
     const btnText = elements.transcribeBtn.querySelector(".btn-text");
@@ -1603,6 +1619,7 @@
     clearNotice();
     state.jobStartedAt = Date.now();
     state.processingMode = "";
+    renderDeviceStatus();
 
     let pendingAudioPath = null;
 
@@ -1668,7 +1685,10 @@
       await runTranscription(audioPath, projectPath, sequenceName, prompt, {
         maxSubtitleEndTime: durations.length ? Math.min(...durations) : undefined,
         timelineInPointSeconds: exportResult.timelineInPointSeconds,
-      }, sequenceContext);
+      }, {
+        ...sequenceContext,
+        range: getExportedRange(exportResult, sequenceContext.range),
+      });
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       if (message.toLowerCase().includes("cancelled")) {
@@ -1687,6 +1707,8 @@
       state.cancelRequested = false;
       state.isExporting = false;
       state.operationInProgress = false;
+      state.processingMode = "";
+      renderDeviceStatus();
       resetTranscribeUI();
     }
   }
@@ -1893,6 +1915,20 @@
       timelineDurationSeconds: Number.isFinite(Number(duration)) ? Number(duration) : null,
       timelineInPointSeconds: useRange ? Number(range.inPointSeconds) || 0 : 0,
       usedInOutRange: useRange,
+    };
+  }
+
+  function getExportedRange(exportResult, originalRange) {
+    const { usedInOutRange, timelineDurationSeconds: duration, timelineInPointSeconds: start } = exportResult;
+    if (typeof usedInOutRange !== "boolean" || !Number.isFinite(duration) || duration <= 0) return originalRange;
+    if (!usedInOutRange) return { hasInOut: false, fullDurationSeconds: duration };
+    if (!Number.isFinite(start) || start < 0) return originalRange;
+    return {
+      hasInOut: true,
+      inPointSeconds: start,
+      outPointSeconds: start + duration,
+      durationSeconds: duration,
+      fullDurationSeconds: originalRange?.fullDurationSeconds,
     };
   }
 
@@ -3879,6 +3915,22 @@
     return 0.2126 * linearize(red) + 0.7152 * linearize(green) + 0.0722 * linearize(blue);
   }
 
+  const hostForeground = {
+    "--text-primary": ["d5d5d5", "222222"],
+    "--text-secondary": ["999999", "555555"],
+    "--text-muted": ["8c8c8c", "6b6b6b"],
+    "--text-strong": ["ffffff", "111111"],
+    "--accent-bright": ["4ea2ff", "0a58b5"],
+    "--success-color": ["4da672", "1e7a45"],
+    "--warning-color": ["dcb13c", "8a6400"],
+    "--error-color": ["ff7b72", "a51d24"],
+    "--control-off": ["858585", "707070"],
+  };
+
+  function contrast(a, b) {
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
   // Follow Premiere's panel brightness; CEP reports the color and fires ThemeColorChanged.
   function applyHostTheme() {
     let color = null;
@@ -3890,18 +3942,59 @@
     }
     if (!color) return;
     const { red, green, blue } = color;
-    const light = 0.299 * red + 0.587 * green + 0.114 * blue > 128;
     const rgb = [red, green, blue].map(Math.round);
     const background = relativeLuminance(...rgb);
-    const muted = light ? 0x6b : 0x8c;
-    const text = relativeLuminance(muted, muted, muted);
-    const contrast = light ? (background + 0.05) / (text + 0.05) : (text + 0.05) / (background + 0.05);
-    const hex = contrast >= 4.5
-      ? `#${rgb.map((value) => value.toString(16).padStart(2, "0")).join("")}`
-      : light ? "#fafafa" : "#1e1e1e";
-    document.documentElement.style.setProperty("--bg-color", hex);
-    document.documentElement.style.setProperty("--bg-solid", hex);
-    document.body.classList.toggle("light-theme", light);
+    const light = contrast(background, 0) >= contrast(background, 1);
+    const endpoint = light ? 0 : 255;
+    const mix = (base, percent) =>
+      base.map((channel) => Math.round(channel + (endpoint - channel) * percent / 100));
+    const { body } = document;
+    const set = (name, channels) => body.style.setProperty(name,
+      `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`);
+
+    body.classList.toggle("light-theme", light);
+    set("--bg-color", rgb);
+    set("--bg-solid", rgb);
+    const surfaces = [background];
+    for (const [percent, ...tokens] of [
+      [7, "--surface-color", "--bg-card", "--gradient-surface"],
+      [5, "--bg-elevated", "--log-bg"],
+      [10, "--surface-hover"],
+      [14, "--surface-active"],
+      [18, "--border-color", "--border-subtle", "--border-light", "--scrollbar-thumb"],
+    ]) {
+      let amount = percent;
+      let surface = mix(rgb, amount);
+      while (contrast(relativeLuminance(...surface), light ? 0 : 1) < 4.5) {
+        surface = mix(rgb, --amount);
+      }
+      if (percent !== 18) surfaces.push(relativeLuminance(...surface));
+      for (const token of tokens) set(token, surface);
+    }
+
+    for (const [token, palette] of Object.entries(hostForeground)) {
+      const base = palette[Number(light)].match(/../g).map((pair) => parseInt(pair, 16));
+      const minimum = token === "--control-off" ? 3 : 4.5;
+      let foreground = base;
+      for (let amount = 5;
+        surfaces.some((surface) => contrast(surface, relativeLuminance(...foreground)) < minimum);
+        amount += 5) {
+        foreground = mix(base, amount);
+      }
+      set(token, foreground);
+    }
+
+    for (const [token, source] of [
+      ["--accent-border", "--accent-bright"],
+      ["--success-border", "--success-color"],
+      ["--warning-border", "--warning-color"],
+      ["--error-border", "--error-color"],
+      ["--accent-light", "--surface-active"],
+      ["--success-bg", "--surface-color"],
+      ["--warning-bg", "--surface-color"],
+      ["--error-bg", "--surface-color"],
+      ["--error-bg-hover", "--surface-hover"],
+    ]) body.style.setProperty(token, `var(${source})`);
   }
 
   function init() {

@@ -136,9 +136,8 @@ async function extendSpeechEnds(audioPath, windows, clock, maxSubtitleEndTime) {
   if (!clock?.length || !windows.length) return null;
 
   const exportEnd = maxSubtitleEndTime > 0 ? Math.round(maxSubtitleEndTime * 1000) : Infinity;
-  return withWav(audioPath, async (sampleRate, totalFrames, readFrames, rms) => {
+  return withWav(audioPath, (sampleRate, totalFrames) => {
     const duration = Math.floor(totalFrames * 1000 / sampleRate);
-    const frameAt = (ms) => Math.ceil(ms * sampleRate / 1000);
     const ends = windows.map(({ end }) => Math.round(end * 1000));
     let rangeIndex = 0;
     let changed = false;
@@ -151,44 +150,9 @@ async function extendSpeechEnds(audioPath, windows, clock, maxSubtitleEndTime) {
       if (range.start >= end) continue;
 
       const nextStart = i + 1 < ends.length ? Math.round(windows[i + 1].start * 1000) : Infinity;
-      const hardEnd = Math.min(nextStart, exportEnd, duration, end + 1000);
-      const start = Math.max(Math.round(windows[i].start * 1000), range.start, end - 300);
-      const tailEnd = Math.min(hardEnd, range.end);
-      if (end - start < 2 * FRAME_MS || tailEnd - end < 2 * FRAME_MS) continue;
-
-      const first = frameAt(start);
-      const buffer = await readFrames(first, frameAt(tailEnd));
-      const blockRms = (ms) => rms(buffer, frameAt(ms) - first, frameAt(ms + FRAME_MS) - first);
-      let peak = 0;
-      let recentPeak = 0;
-      for (let ms = end - FRAME_MS; ms >= start; ms -= FRAME_MS) {
-        const level = blockRms(ms);
-        peak = Math.max(peak, level);
-        if (ms >= end - 2 * FRAME_MS) recentPeak = Math.max(recentPeak, level);
-      }
-      const peakDb = toDb(peak);
-      if (peakDb < SILENCE_DB) continue;
-      const threshold = Math.max(SILENCE_DB, peakDb - 20);
-      if (toDb(recentPeak) < threshold) continue;
-
-      // shortcut: RMS also hears music inside VAD; use vocal isolation if that causes false extensions.
-      let lastActiveEnd = end;
-      let activeRun = 0;
-      let quietRun = 0;
-      let confirmed = false;
-      for (let ms = end; ms + FRAME_MS <= tailEnd; ms += FRAME_MS) {
-        if (toDb(blockRms(ms)) >= threshold) {
-          lastActiveEnd = ms + FRAME_MS;
-          if (++activeRun === 2) confirmed = true;
-          quietRun = 0;
-        } else {
-          activeRun = 0;
-          if (++quietRun === 2) break;
-        }
-        if (!confirmed && ms >= end + 2 * FRAME_MS) break;
-      }
-      if (confirmed) {
-        ends[i] = Math.min(hardEnd, lastActiveEnd + 150);
+      const extended = Math.min(range.end + 150, nextStart, exportEnd, duration, end + 1000);
+      if (extended > end) {
+        ends[i] = extended;
         changed = true;
       }
     }

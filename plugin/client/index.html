@@ -153,115 +153,47 @@
 
   <div id="app-shell" class="app-shell hidden" aria-hidden="true">
     <header id="app-header" class="header-wrapper">
-    <div class="header">
-      <h1 class="header-brand" aria-label="SubtitlePilot V1.3.0">
+      <h1 class="header-brand">
         <img src="assets/logo.svg" width="21" height="21" alt="" />
-        <span class="header-brand-copy">
-          <span>SubtitlePilot</span>
-          <small class="header-version">V1.3.0</small>
-        </span>
+        <span>SubtitlePilot <small class="header-version">V1.3.0</small></span>
       </h1>
       <div class="header-right">
         <button type="button" id="status-btn" class="status-wrapper" title="Plugin status: open diagnostics">
-          <span id="server-indicator" class="indicator loading"></span>
+          <span id="server-indicator" class="indicator loading" aria-hidden="true"></span>
           <span id="server-status-text" class="status-text" aria-live="polite" aria-atomic="true">Starting...</span>
         </button>
         <button type="button" id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings"
           aria-controls="settings-modal" aria-expanded="false">
-          <img src="assets/settings.svg" alt="Settings" class="settings-icon" />
+          <img src="assets/settings.svg" alt="" class="settings-icon" />
         </button>
       </div>
-    </div>
     </header>
 
     <!-- Transcribe -->
     <main id="transcribe-tab" class="main-view">
       <section class="sequence-context control-group" aria-label="Active sequence">
-        <h2 id="sequence-name" class="sequence-name">Checking Premiere…</h2>
-        <div id="sequence-info" class="sequence-info" aria-live="polite"></div>
-        <label class="panel-check">
-          <input type="checkbox" id="use-in-out-toggle" aria-describedby="sequence-info"
-            title="Use the full sequence if no valid In/Out range is set." checked />
-          Use In/Out
-        </label>
+        <svg class="sequence-icon" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true">
+          <rect x="2" y="6" width="28" height="20" rx="3" />
+          <path d="M2 12h28M6 17h11m3 0h6M6 21h6m3 0h11" />
+        </svg>
+        <div>
+          <h2 id="sequence-name" class="sequence-name">Checking Premiere…</h2>
+          <div id="sequence-info" class="sequence-info" aria-live="polite"></div>
+        </div>
+        <div class="sequence-options">
+          <label class="panel-check">
+            <input type="checkbox" id="use-in-out-toggle" aria-describedby="sequence-info"
+              title="Use the full sequence if no valid In/Out range is set." checked />
+            Use In/Out
+          </label>
+          <label class="panel-check"
+            title="Keep the SRT in the project's SubtitlePilot folder. When off, the SRT stays in temporary storage for 7 days after captions are added to the timeline. If import fails, SubtitlePilot tries to save a copy next to the project.">
+            <input type="checkbox" id="save-srt-toggle" checked />
+            Keep SRT file
+          </label>
+        </div>
       </section>
       <div class="transcribe-fields">
-      <div class="control-group">
-        <label id="model-label">Model</label>
-        <div class="custom-dropdown" id="model-dropdown">
-          <button type="button" class="dropdown-selected" id="model-selected"
-            aria-expanded="false" aria-controls="model-options"
-            aria-labelledby="model-label model-selected-value">
-            <span class="selected-info">
-              <span class="selected-name" id="model-selected-value">Base</span>
-              <span class="selected-size">(142 MB)</span>
-            </span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round" class="dropdown-arrow">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="dropdown-options" id="model-options" role="group" aria-labelledby="model-label">
-            <div class="model-row">
-              <button type="button" class="dropdown-option" data-value="tiny" data-size="75" aria-pressed="false">
-                <span class="option-content">
-                  <span class="option-header">
-                    <span class="option-name">Tiny</span>
-                    <span class="option-size">(75 MB)</span>
-                  </span>
-                  <span class="option-desc">Very fast, but accuracy is limited.</span>
-                </span>
-              </button>
-            </div>
-            <div class="model-row">
-              <button type="button" class="dropdown-option selected" data-value="base" data-size="142" aria-pressed="true">
-                <span class="option-content">
-                  <span class="option-header">
-                    <span class="option-name">Base</span>
-                    <span class="option-size">(142 MB)</span>
-                  </span>
-                  <span class="option-desc">Good balance between speed and accuracy.</span>
-                </span>
-              </button>
-            </div>
-            <div class="model-row">
-              <button type="button" class="dropdown-option" data-value="small" data-size="466" aria-pressed="false">
-                <span class="option-content">
-                  <span class="option-header">
-                    <span class="option-name">Small</span>
-                    <span class="option-size">(466 MB)</span>
-                  </span>
-                  <span class="option-desc">More accurate, with decent speed.</span>
-                </span>
-              </button>
-            </div>
-            <div class="model-row">
-              <button type="button" class="dropdown-option" data-value="medium" data-size="1500" aria-pressed="false">
-                <span class="option-content">
-                  <span class="option-header">
-                    <span class="option-name">Medium</span>
-                    <span class="option-size">(1.5 GB)</span>
-                  </span>
-                  <span class="option-desc">Very accurate, but runs slower.</span>
-                </span>
-              </button>
-            </div>
-            <div class="model-row">
-              <button type="button" class="dropdown-option" data-value="large" data-size="3000" aria-pressed="false">
-                <span class="option-content">
-                  <span class="option-header">
-                    <span class="option-name">Large</span>
-                    <span class="option-size">(3 GB)</span>
-                  </span>
-                  <span class="option-desc">Most accurate option, takes the longest time.</span>
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-        <input type="hidden" id="model-select" value="base" />
-      </div>
-
       <div class="control-group">
         <label id="language-label">Language</label>
         <div class="custom-dropdown simple" id="language-dropdown">
@@ -456,9 +388,85 @@
         </div>
         <input type="hidden" id="language-select" value="auto" />
       </div>
+
+      <div class="control-group">
+        <label id="model-label">Model</label>
+        <div class="custom-dropdown" id="model-dropdown">
+          <button type="button" class="dropdown-selected" id="model-selected"
+            aria-expanded="false" aria-controls="model-options"
+            aria-labelledby="model-label model-selected-value">
+            <span class="selected-info">
+              <span class="selected-name" id="model-selected-value">Base</span>
+              <span class="selected-size">(142 MB)</span>
+            </span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" class="dropdown-arrow">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <div class="dropdown-options" id="model-options" role="group" aria-labelledby="model-label">
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="tiny" data-size="75" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Tiny</span>
+                    <span class="option-size">(75 MB)</span>
+                  </span>
+                  <span class="option-desc">Very fast, but accuracy is limited.</span>
+                </span>
+              </button>
+            </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option selected" data-value="base" data-size="142" aria-pressed="true">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Base</span>
+                    <span class="option-size">(142 MB)</span>
+                  </span>
+                  <span class="option-desc">Good balance between speed and accuracy.</span>
+                </span>
+              </button>
+            </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="small" data-size="466" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Small</span>
+                    <span class="option-size">(466 MB)</span>
+                  </span>
+                  <span class="option-desc">More accurate, with decent speed.</span>
+                </span>
+              </button>
+            </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="medium" data-size="1500" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Medium</span>
+                    <span class="option-size">(1.5 GB)</span>
+                  </span>
+                  <span class="option-desc">Very accurate, but runs slower.</span>
+                </span>
+              </button>
+            </div>
+            <div class="model-row">
+              <button type="button" class="dropdown-option" data-value="large" data-size="3000" aria-pressed="false">
+                <span class="option-content">
+                  <span class="option-header">
+                    <span class="option-name">Large</span>
+                    <span class="option-size">(3 GB)</span>
+                  </span>
+                  <span class="option-desc">Most accurate option, takes the longest time.</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <input type="hidden" id="model-select" value="base" />
+      </div>
       </div>
 
-      <details class="format-section control-group">
+      <details class="format-section control-group" open>
         <summary>
           <strong>Subtitle format</strong>
           <span id="format-summary" class="disclosure-note">Auto · 2 lines</span>
@@ -526,11 +534,6 @@
           <button type="button" id="panel-notice-close" class="close-btn notice-close hidden" aria-label="Dismiss message">&times;</button>
           <span id="panel-notice-timer" class="panel-notice-timer" aria-hidden="true"></span>
         </div>
-        <label class="panel-check footer-output"
-          title="Keep the SRT file in the project folder under SubtitlePilot. When off, it is removed after the captions are added to the timeline.">
-          <input type="checkbox" id="save-srt-toggle" checked />
-          Keep SRT file
-        </label>
         <div class="footer-actions">
           <button type="button" id="transcribe-btn" class="transcribe-btn" disabled>
             <span class="btn-text">Transcribe Sequence</span>
