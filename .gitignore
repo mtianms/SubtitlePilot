@@ -10,5 +10,5 @@
 /.superpowers/
 /anti-slop/
 /.orca/
-/AGENTS.md
-/docs/
+AGENTS.md
+docs/*
